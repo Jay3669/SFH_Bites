@@ -1,0 +1,43 @@
+{
+  "expo": {
+    "name": "Surya Food Hub",
+    "slug": "sfh-bites",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/sfh-logo.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/sfh-logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#fffaf4"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.suryafoodhub.bites"
+    },
+    "android": {
+      "package": "com.suryafoodhub.bites",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/sfh-logo.png",
+        "backgroundColor": "#fffaf4"
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/sfh-logo.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-image-picker",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Surya Food Hub to use your location to check delivery coverage."
+        }
+      ]
+    ]
+  }
+}

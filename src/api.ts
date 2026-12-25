@@ -1,0 +1,211 @@
+export type FoodType = "VEG" | "NON_VEG" | "EGG" | string;
+
+export interface MenuItem {
+  id: number | string;
+  name: string;
+  description?: string | null;
+  price: number;
+  categoryId: number | string;
+  foodType?: FoodType | null;
+  imageUrl?: string | null;
+  available: boolean;
+}
+
+export interface MenuCategory {
+  id: number | string;
+  name: string;
+  items: MenuItem[];
+}
+
+export interface UpiConfig {
+  id?: string | null;
+  qrImageUrl?: string | null;
+  instructions?: string | null;
+}
+
+export interface CustomerConfig {
+  brandName: string;
+  logoUrl?: string | null;
+  orderingEnabled: boolean;
+  deliveryEnabled: boolean;
+  pickupEnabled: boolean;
+  paymentMethods: {
+    payAtRestaurant: boolean;
+    cashOnDelivery: boolean;
+    upi: boolean;
+  };
+  upi: UpiConfig | null;
+  fees: {
+    taxRate: number;
+    discountPercent: number;
+    deliveryCharge: number;
+    minimumOrder: number;
+  };
+}
+
+export interface CustomerUser {
+  id?: number | string;
+  first_name?: string;
+  last_name?: string;
+  name?: string;
+  email?: string | null;
+  phone_number?: string | null;
+  [key: string]: unknown;
+}
+
+export interface Address {
+  id: number | string;
+  label: string;
+  recipient_name: string;
+  phone_number: string;
+  address_line_1: string;
+  address_line_2?: string | null;
+  city: string;
+  state: string;
+  postal_code: string;
+  latitude: number;
+  longitude: number;
+  is_default: boolean;
+  [key: string]: unknown;
+}
+
+export interface OrderLine {
+  menuItemId?: number | string;
+  name?: string;
+  quantity: number;
+  price?: number;
+  subtotal?: number;
+  tax?: number;
+  total?: number;
+  [key: string]: unknown;
+}
+
+export interface CustomerOrder {
+  id: number | string;
+  orderNumber?: string;
+  orderStatus?: string;
+  paymentStatus?: string;
+  paymentMethod?: string;
+  fulfillmentType?: "pickup" | "delivery";
+  totalAmount?: number;
+  subtotal?: number;
+  discountAmount?: number;
+  taxAmount?: number;
+  deliveryCharge?: number;
+  amountDue?: number;
+  deliveryAddress?: Record<string, unknown> | null;
+  createdAt?: string;
+  items?: OrderLine[];
+  [key: string]: unknown;
+}
+
+const BASE_URL = (process.env.EXPO_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
+
+export class ApiError extends Error {
+  statusCode?: number;
+
+  constructor(message: string, statusCode?: number) {
+    super(message);
+    this.name = "ApiError";
+    this.statusCode = statusCode;
+  }
+}
+
+let token: string | null = null;
+
+export function setApiToken(value: string | null) {
+  token = value;
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  if (!BASE_URL) {
+    throw new ApiError("The service URL is not configured. Set EXPO_PUBLIC_API_URL and restart the app.");
+  }
+
+  let response: Response;
+  try {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (options.body) headers["Content-Type"] = "application/json";
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (options.headers && !(options.headers instanceof Headers)) {
+      Object.assign(headers, options.headers);
+    }
+    response = await fetch(`${BASE_URL}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new ApiError("Could not reach Surya Food Hub. Check your connection and try again.");
+  }
+
+  let payload: { success?: boolean; statusCode?: number; message?: string; data?: T };
+  try {
+    payload = await response.json();
+  } catch {
+    throw new ApiError(`The server returned an unreadable response (${response.status}).`, response.status);
+  }
+  if (!response.ok || payload.success === false) {
+    throw new ApiError(payload.message || `Request failed (${response.status}).`, payload.statusCode ?? response.status);
+  }
+  if (!("data" in payload)) {
+    throw new ApiError(payload.message || "The server response did not include data.", response.status);
+  }
+  return payload.data as T;
+}
+
+const json = (method: string, body?: unknown): RequestInit => ({
+  method,
+  ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+});
+
+export const api = {
+  config: () => request<CustomerConfig>("/api/customer/config"),
+  menu: () => request<{ categories: MenuCategory[] }>("/api/customer/menu"),
+  register: (body: {
+    first_name: string;
+    last_name?: string | null;
+    email?: string;
+    phone_number?: string;
+    password: string;
+  }) => request<{ token: string; user: CustomerUser }>("/api/auth/customer/register", json("POST", body)),
+  login: (body: { identifier: string; password: string }) =>
+    request<{ token: string; user: CustomerUser }>("/api/auth/login", json("POST", body)),
+  profile: () => request<CustomerUser>("/api/customer/profile"),
+  updateProfile: (body: {
+    first_name: string;
+    last_name: string | null;
+    email: string | null;
+    phone_number: string | null;
+  }) =>
+    request<CustomerUser>("/api/customer/profile", json("PUT", body)),
+  addresses: () => request<{ addresses: Address[] }>("/api/customer/addresses"),
+  createAddress: (body: Omit<Address, "id">) =>
+    request<Address>("/api/customer/addresses", json("POST", body)),
+  updateAddress: (id: Address["id"], body: Omit<Address, "id">) =>
+    request<Address>(`/api/customer/addresses/${encodeURIComponent(id)}`, json("PUT", body)),
+  deleteAddress: (id: Address["id"]) =>
+    request<unknown>(`/api/customer/addresses/${encodeURIComponent(id)}`, json("DELETE")),
+  orders: () => request<{ orders: CustomerOrder[] }>("/api/customer/orders"),
+  order: (id: CustomerOrder["id"]) =>
+    request<{ order: CustomerOrder }>(`/api/customer/orders/${encodeURIComponent(id)}`),
+  createOrder: (body: {
+    fulfillmentType: "pickup" | "delivery";
+    paymentMethod: "pay_at_restaurant" | "cash_on_delivery" | "upi";
+    addressId?: Address["id"];
+    items: { menuItemId: MenuItem["id"]; quantity: number }[];
+    idempotencyKey: string;
+  }) => request<{ order: CustomerOrder }>("/api/customer/orders", json("POST", body)),
+  uploadPaymentProof: (
+    id: CustomerOrder["id"],
+    body: { transactionReference?: string; contentType: "image/jpeg" | "image/png" | "image/webp"; imageBase64: string },
+  ) => request<{ orderId: string; paymentStatus: "PENDING_VERIFICATION" }>(
+    `/api/customer/orders/${encodeURIComponent(id)}/payment-proof`,
+    json("POST", body),
+  ),
+  cancelOrder: (id: CustomerOrder["id"]) =>
+    request<Record<string, never>>(`/api/customer/orders/${encodeURIComponent(id)}/cancel`, json("POST")),
+};
+
+export function getApiBaseUrl() {
+  return BASE_URL;
+}
