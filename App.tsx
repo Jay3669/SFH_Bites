@@ -15,20 +15,22 @@ import { StatusBar } from "expo-status-bar";
 import * as ImagePicker from "expo-image-picker";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import * as Location from "expo-location";
+import * as Clipboard from "expo-clipboard";
 import {
   Address,
   api,
   ApiError,
   CustomerConfig,
+  CustomerNotification,
   CustomerOrder,
   CustomerUser,
   MenuCategory,
   MenuItem,
   setApiToken,
 } from "./src/api";
-import { clearToken, readToken, saveToken } from "./src/storage";
+import { clearCart, clearToken, readCart, readToken, saveCart, saveToken } from "./src/storage";
 
-type Screen = "home" | "cart" | "account" | "orders" | "order";
+type Screen = "home" | "cart" | "account" | "orders" | "order" | "item" | "notifications";
 type Cart = Record<string, { item: MenuItem; quantity: number }>;
 type PaymentMethod = "pay_at_restaurant" | "cash_on_delivery" | "upi";
 
@@ -60,6 +62,59 @@ const titleCase = (value?: string) =>
 const errorText = (error: unknown) =>
   error instanceof ApiError ? error.message : error instanceof Error ? error.message : "Something went wrong. Please try again.";
 const nextIdempotencyKey = () => `sfh-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+function menuItemsById(categories: MenuCategory[]) {
+  return new Map(categories.flatMap((category) => category.items.map((item) => [String(item.id), item] as const)));
+}
+
+function refreshCartItems(cart: Cart, categories: MenuCategory[]): Cart {
+  const catalog = menuItemsById(categories);
+  return Object.fromEntries(Object.entries(cart).map(([id, entry]) => {
+    const current = catalog.get(id);
+    return [id, {
+      item: current || { ...entry.item, available: false },
+      quantity: entry.quantity,
+    }];
+  }));
+}
+
+function mergeCarts(base: Cart, added: Cart, categories: MenuCategory[]): Cart {
+  const result = refreshCartItems(base, categories);
+  for (const [id, entry] of Object.entries(refreshCartItems(added, categories))) {
+    const existing = result[id];
+    result[id] = {
+      item: entry.item.available ? entry.item : existing?.item || entry.item,
+      quantity: Math.min(50, (existing?.quantity || 0) + entry.quantity),
+    };
+  }
+  return result;
+}
+
+function cartFromRemote(
+  items: Array<{ menuItemId: string; quantity: number }>,
+  cached: Cart,
+  categories: MenuCategory[],
+): Cart {
+  const catalog = menuItemsById(categories);
+  return Object.fromEntries(items.map(({ menuItemId, quantity }) => {
+    const id = String(menuItemId);
+    const item = catalog.get(id) || cached[id]?.item || {
+      id,
+      name: "Previously selected menu item",
+      price: 0,
+      categoryId: "",
+      available: false,
+    };
+    return [id, { item, quantity }];
+  }));
+}
+
+function cartRequestItems(cart: Cart) {
+  return Object.values(cart).map(({ item, quantity }) => ({
+    menuItemId: item.id,
+    quantity,
+  }));
+}
 
 function defaultPaymentMethod(config: CustomerConfig | null, fulfillment: "pickup" | "delivery"): PaymentMethod {
   if (fulfillment === "delivery") {
@@ -113,6 +168,7 @@ function Field({
   secureTextEntry,
   keyboardType,
   multiline,
+  maxLength,
 }: {
   label: string;
   value: string;
@@ -121,6 +177,7 @@ function Field({
   secureTextEntry?: boolean;
   keyboardType?: "default" | "email-address" | "phone-pad" | "decimal-pad";
   multiline?: boolean;
+  maxLength?: number;
 }) {
   return (
     <View style={styles.field}>
@@ -134,6 +191,7 @@ function Field({
         keyboardType={keyboardType}
         autoCapitalize={keyboardType === "email-address" ? "none" : "sentences"}
         multiline={multiline}
+        maxLength={maxLength}
         style={[styles.input, multiline && styles.inputMultiline]}
       />
     </View>
@@ -172,11 +230,17 @@ function AppContent() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [cart, setCart] = useState<Cart>({});
+  const [cartReady, setCartReady] = useState(false);
+  const [cartStorageError, setCartStorageError] = useState<{ userId?: string } | null>(null);
+  const [confirmClearCart, setConfirmClearCart] = useState(false);
   const [tokenReady, setTokenReady] = useState(false);
   const [user, setUser] = useState<CustomerUser | null>(null);
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [notifications, setNotifications] = useState<CustomerNotification[]>([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [selectedOrder, setSelectedOrder] = useState<CustomerOrder | null>(null);
+  const [selectedMenuItem, setSelectedMenuItem] = useState<MenuItem | null>(null);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [authForm, setAuthForm] = useState({
     first_name: "",
@@ -197,17 +261,23 @@ function AppContent() {
     phone_number: "",
     latitude: "",
     longitude: "",
+    is_default: false,
   });
   const [editingAddress, setEditingAddress] = useState<Address | null>(null);
   const [showAddressForm, setShowAddressForm] = useState(false);
+  const [returnToCheckout, setReturnToCheckout] = useState(false);
   const [fulfillment, setFulfillment] = useState<"pickup" | "delivery">("pickup");
   const [payment, setPayment] = useState<PaymentMethod>("pay_at_restaurant");
   const [checkoutAddress, setCheckoutAddress] = useState<string>("");
+  const [deliveryInstructions, setDeliveryInstructions] = useState("");
   const [transactionReference, setTransactionReference] = useState("");
   const [proofName, setProofName] = useState("");
   const [proofBase64, setProofBase64] = useState("");
   const [proofType, setProofType] = useState<"image/jpeg" | "image/png" | "image/webp">("image/jpeg");
+  const [cancelConfirmationOpen, setCancelConfirmationOpen] = useState(false);
   const checkoutAttempt = useRef<{ signature: string; key: string } | null>(null);
+  const cartSync = useRef<Promise<void>>(Promise.resolve());
+  const cartRevision = useRef(0);
 
   const reloadMenu = useCallback(async () => {
     const [configResult, menuResult] = await Promise.allSettled([api.config(), api.menu()]);
@@ -218,8 +288,13 @@ function AppContent() {
       setFulfillment(nextFulfillment);
       setPayment(defaultPaymentMethod(configResult.value, nextFulfillment));
     } else setError(errorText(configResult.reason));
-    if (menuResult.status === "fulfilled") setCategories(menuResult.value.categories || []);
-    else setError(errorText(menuResult.reason));
+    if (menuResult.status === "fulfilled") {
+      const nextCategories = menuResult.value.categories || [];
+      setCategories(nextCategories);
+      return nextCategories;
+    }
+    setError(errorText(menuResult.reason));
+    return [];
   }, []);
 
   const loadAddresses = useCallback(async () => {
@@ -228,13 +303,20 @@ function AppContent() {
     setAddresses(list);
     setCheckoutAddress((current) => {
       if (current && list.some((address) => String(address.id) === current)) return current;
-      return list.length ? String(list[0].id) : "";
+      const preferred = list.find((address) => address.is_default) || list[0];
+      return preferred ? String(preferred.id) : "";
     });
   }, []);
 
   const loadOrders = useCallback(async () => {
     const result = await api.orders();
     setOrders(result.orders || []);
+  }, []);
+
+  const loadNotifications = useCallback(async () => {
+    const result = await api.notifications();
+    setNotifications(result.notifications || []);
+    setUnreadNotifications(result.unreadCount || 0);
   }, []);
 
   const loadProfile = useCallback(async () => {
@@ -248,23 +330,73 @@ function AppContent() {
       phone_number: String(profile.phone_number || ""),
     });
     await loadAddresses();
+    return profile;
   }, [loadAddresses]);
 
   useEffect(() => {
     let active = true;
     (async () => {
       setLoading(true);
-      await reloadMenu();
+      const menuData = await reloadMenu();
+      let guestCart: Cart = {};
+      let cartCanPersist = true;
+      try {
+        guestCart = refreshCartItems(await readCart(), menuData);
+        if (active) setCart(guestCart);
+      } catch (cartError) {
+        cartCanPersist = false;
+        if (active) {
+          setCartStorageError({});
+          setError(errorText(cartError));
+        }
+      }
       const savedToken = await readToken();
       if (savedToken) {
         setApiToken(savedToken);
         try {
-          await loadProfile();
+          const profile = await loadProfile();
+          if (profile.id != null) {
+            const userId = String(profile.id);
+            let accountCart: Cart = {};
+            try {
+              accountCart = refreshCartItems(await readCart(userId), menuData);
+            } catch (cartError) {
+              cartCanPersist = false;
+              if (active) {
+                setCartStorageError({ userId });
+                setError(errorText(cartError));
+              }
+            }
+            try {
+              const remoteCart = await api.cart();
+              if (remoteCart.items.length) {
+                accountCart = cartFromRemote(remoteCart.items, accountCart, menuData);
+              }
+            } catch (cartError) {
+              if (active) setError(errorText(cartError));
+            }
+            const mergedCart = mergeCarts(accountCart, guestCart, menuData);
+            if (active) setCart(mergedCart);
+            if (cartCanPersist) {
+              try {
+                await saveCart(mergedCart, userId);
+                await api.updateCart(cartRequestItems(mergedCart));
+                await clearCart();
+              } catch (cartError) {
+                if (active) setError(errorText(cartError));
+              }
+            }
+          }
         } catch (loadError) {
-          setError(errorText(loadError));
+          if (active) setError(errorText(loadError));
+          if (loadError instanceof ApiError && [401, 403].includes(loadError.statusCode || 0)) {
+            await clearToken();
+            setApiToken(null);
+          }
         }
       }
       if (active) {
+        setCartReady(cartCanPersist);
         setTokenReady(true);
         setLoading(false);
       }
@@ -274,9 +406,57 @@ function AppContent() {
     };
   }, [loadProfile, reloadMenu]);
 
+  useEffect(() => {
+    if (!cartReady) return;
+    let active = true;
+    const revision = ++cartRevision.current;
+    const snapshot = cart;
+    const userId = user?.id == null ? undefined : String(user.id);
+    const timer = setTimeout(() => {
+      cartSync.current = cartSync.current.then(async () => {
+        if (revision !== cartRevision.current) return;
+        try {
+          await saveCart(snapshot, userId);
+          if (userId) await api.updateCart(cartRequestItems(snapshot));
+        } catch (cartError) {
+          if (active && revision === cartRevision.current) setError(errorText(cartError));
+        }
+      });
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [cart, cartReady, user?.id]);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    const refresh = async () => {
+      try {
+        await Promise.all([loadOrders(), loadNotifications()]);
+        if (screen === "order" && selectedOrder) {
+          const result = await api.order(selectedOrder.id);
+          if (active) setSelectedOrder(result.order);
+        }
+      } catch (refreshError) {
+        if (active) setError(errorText(refreshError));
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 30000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [user?.id, loadNotifications, loadOrders, screen, selectedOrder?.id]);
+
   const cartItems = Object.values(cart);
   const itemCount = cartItems.reduce((sum, entry) => sum + entry.quantity, 0);
-  const subtotal = cartItems.reduce((sum, entry) => sum + Number(entry.item.price) * entry.quantity, 0);
+  const subtotal = cartItems.reduce(
+    (sum, entry) => sum + (entry.item.available ? Number(entry.item.price) * entry.quantity : 0),
+    0,
+  );
   const discount = subtotal * ((config?.fees?.discountPercent || 0) / 100);
   const tax = (subtotal - discount) * ((config?.fees?.taxRate || 0) / 100);
   const deliveryFee = fulfillment === "delivery" ? Number(config?.fees?.deliveryCharge || 0) : 0;
@@ -288,7 +468,7 @@ function AppContent() {
       category.items
         .filter((item) => item.available)
         .filter((item) => categoryFilter === "all" || String(category.id) === categoryFilter)
-        .filter((item) => !query || `${item.name} ${item.description || ""}`.toLowerCase().includes(query))
+        .filter((item) => !query || `${item.name} ${item.variantName || ""} ${item.description || ""} ${category.name}`.toLowerCase().includes(query))
         .map((item) => ({ item, category })),
     );
   }, [categories, categoryFilter, search]);
@@ -305,6 +485,14 @@ function AppContent() {
       setBusy(false);
     }
   };
+
+  const copyUpiId = () =>
+    run(async () => {
+      const upiId = config?.upi?.id?.trim();
+      if (!upiId) throw new Error("The restaurant has not configured a UPI ID.");
+      await Clipboard.setStringAsync(upiId);
+      setNotice("UPI ID copied.");
+    });
 
   const addToCart = (item: MenuItem) => {
     if ((cart[String(item.id)]?.quantity || 0) >= 50) {
@@ -335,15 +523,6 @@ function AppContent() {
       else next[key] = { ...next[key], quantity };
       return next;
     });
-  };
-
-  const requireUser = () => {
-    if (!user) {
-      setError("Please sign in to continue.");
-      setScreen("account");
-      return false;
-    }
-    return true;
   };
 
   const submitAuth = () =>
@@ -386,7 +565,32 @@ function AppContent() {
           : await api.login({ identifier: email, password: authForm.password });
       await saveToken(result.token);
       setApiToken(result.token);
+      setCartReady(false);
       setUser(result.user);
+      let accountCart: Cart = {};
+      if (result.user.id != null) {
+        const userId = String(result.user.id);
+        try {
+          accountCart = refreshCartItems(await readCart(userId), categories);
+          const remoteCart = await api.cart();
+          if (remoteCart.items.length) {
+            accountCart = cartFromRemote(remoteCart.items, accountCart, categories);
+          }
+        } catch (cartError) {
+          setError(errorText(cartError));
+        }
+        const mergedCart = mergeCarts(accountCart, cart, categories);
+        setCart(mergedCart);
+        setCartReady(true);
+        try {
+          await saveCart(mergedCart, userId);
+          await api.updateCart(cartRequestItems(mergedCart));
+          await clearCart();
+        } catch (cartError) {
+          setError(errorText(cartError));
+        }
+      }
+      setCartReady(true);
       setProfileForm({
         first_name: String(result.user.first_name || ""),
         last_name: String(result.user.last_name || ""),
@@ -394,16 +598,23 @@ function AppContent() {
         phone_number: String(result.user.phone_number || phoneNumber || (authMode === "login" && !email.includes("@") ? email : "")),
       });
       await loadAddresses();
+      if (returnToCheckout) {
+        setScreen("cart");
+        setReturnToCheckout(false);
+      }
       setNotice(authMode === "register" ? "Your account is ready." : "Welcome back.");
     });
 
   const signOut = () =>
     run(async () => {
+      const userId = user?.id == null ? undefined : String(user.id);
       await clearToken();
       setApiToken(null);
       setUser(null);
       setAddresses([]);
       setOrders([]);
+      setCart({});
+      if (userId) await clearCart(userId);
       setNotice("You have signed out.");
     });
 
@@ -442,6 +653,7 @@ function AppContent() {
       phone_number: String(user?.phone_number || ""),
       latitude: "",
       longitude: "",
+      is_default: addresses.length === 0,
     });
     setEditingAddress(null);
   };
@@ -485,7 +697,7 @@ function AppContent() {
         postal_code: addressForm.postal_code.trim(),
         latitude,
         longitude,
-        is_default: editingAddress?.is_default || false,
+        is_default: addressForm.is_default,
       };
       if (editingAddress) await api.updateAddress(editingAddress.id, body);
       else await api.createAddress(body);
@@ -508,6 +720,7 @@ function AppContent() {
       phone_number: String(address.phone_number || ""),
       latitude: String(address.latitude ?? ""),
       longitude: String(address.longitude ?? ""),
+      is_default: address.is_default,
     });
     setShowAddressForm(true);
   };
@@ -517,6 +730,13 @@ function AppContent() {
       await api.deleteAddress(address.id);
       await loadAddresses();
       setNotice("Address removed.");
+    });
+
+  const markDefaultAddress = (address: Address) =>
+    run(async () => {
+      await api.updateAddress(address.id, { ...address, is_default: true });
+      await loadAddresses();
+      setNotice(`${address.label} is now your default address.`);
     });
 
   const captureAddressLocation = () =>
@@ -536,8 +756,18 @@ function AppContent() {
 
   const placeOrder = () =>
     run(async () => {
+      if (!user) {
+        setReturnToCheckout(true);
+        setAuthMode("login");
+        setError("Sign in or create an account to place your order. Your bag will be saved.");
+        setScreen("account");
+        return;
+      }
       if (!config?.orderingEnabled) throw new Error("Online ordering is currently unavailable.");
       if (!cartItems.length) throw new Error("Your bag is empty.");
+      if (cartItems.some(({ item }) => !item.available)) {
+        throw new Error("Remove unavailable items from your bag before checkout.");
+      }
       if (cartItems.length > 50) throw new Error("An order can contain up to 50 different menu items.");
       if (subtotal < Number(config.fees.minimumOrder || 0)) {
         throw new Error(`The minimum order is ${money(config.fees.minimumOrder)}.`);
@@ -559,6 +789,7 @@ function AppContent() {
         fulfillmentType: fulfillment,
         paymentMethod: payment,
         addressId: addressId ?? null,
+        deliveryInstructions: fulfillment === "delivery" ? deliveryInstructions.trim() : "",
         items,
       });
       if (!checkoutAttempt.current || checkoutAttempt.current.signature !== signature) {
@@ -568,6 +799,9 @@ function AppContent() {
         fulfillmentType: fulfillment,
         paymentMethod: payment,
         ...(addressId ? { addressId } : {}),
+        ...(fulfillment === "delivery" && deliveryInstructions.trim()
+          ? { deliveryInstructions: deliveryInstructions.trim() }
+          : {}),
         items,
         idempotencyKey: checkoutAttempt.current.key,
       });
@@ -583,7 +817,12 @@ function AppContent() {
     });
 
   const openCheckout = () => {
-    if (!requireUser()) return;
+    if (!user) {
+      setAuthMode("login");
+      setError("Sign in or create an account to place your order. Your bag will be saved.");
+      setScreen("account");
+      return;
+    }
     if (!config?.orderingEnabled) {
       setError("Online ordering is currently unavailable.");
       return;
@@ -658,6 +897,67 @@ function AppContent() {
       setScreen("orders");
     });
 
+  const navigateSection = (id: string) => {
+    setError("");
+    if (id === "orders") {
+      if (!user) {
+        setScreen("orders");
+        return;
+      }
+      void fetchOrders();
+      return;
+    }
+    if (id === "notifications") {
+      if (!user) {
+        setScreen("notifications");
+        return;
+      }
+      void run(async () => {
+        await loadNotifications();
+        setScreen("notifications");
+      });
+      return;
+    }
+    setScreen(id as Screen);
+  };
+
+  const markNotificationRead = (notification: CustomerNotification) =>
+    run(async () => {
+      if (!notification.is_read) await api.markNotificationRead(notification.id);
+      await loadNotifications();
+      const linkedOrderId = notification.data?.order_id ?? notification.data?.orderId;
+      if (linkedOrderId != null) {
+        const result = await api.order(String(linkedOrderId));
+        setSelectedOrder(result.order);
+        setScreen("order");
+      }
+    });
+
+  const reorderOrder = (order: CustomerOrder) => {
+    const catalog = menuItemsById(categories);
+    const unavailable: string[] = [];
+    const additions: Cart = {};
+    for (const line of order.items || []) {
+      const item = line.menuItemId == null ? undefined : catalog.get(String(line.menuItemId));
+      if (!item?.available) {
+        unavailable.push(line.name || "A previous menu item");
+        continue;
+      }
+      const id = String(item.id);
+      additions[id] = {
+        item,
+        quantity: Math.min(50, (additions[id]?.quantity || 0) + Number(line.quantity)),
+      };
+    }
+    setCart(mergeCarts(cart, additions, categories));
+    setScreen("cart");
+    if (unavailable.length) {
+      setError(`Some previous items are no longer available and were skipped: ${unavailable.join(", ")}.`);
+    } else {
+      setNotice("Previous order items have been added to your bag.");
+    }
+  };
+
   const canCancel = (order: CustomerOrder) =>
     String(orderStatus(order) || "").toUpperCase() === "PENDING" &&
     ["PENDING", "FAILED"].includes(String(order.paymentStatus || "").toUpperCase());
@@ -701,12 +1001,13 @@ function AppContent() {
           {[
             ["home", "Menu"],
             ["orders", "My orders"],
+            ["notifications", unreadNotifications ? `Updates · ${unreadNotifications}` : "Updates"],
             ["account", user ? "My account" : "Sign in"],
           ].map(([id, label]) => (
             <Pressable
               key={id}
               accessibilityRole="button"
-              onPress={() => (id === "orders" ? (user ? void fetchOrders() : (setScreen("account"), setError("Please sign in to view your orders."))) : setScreen(id as Screen))}
+              onPress={() => navigateSection(id)}
               style={[styles.navLink, screen === id && styles.navLinkActive]}
             >
               <Text style={[styles.navText, screen === id && styles.navTextActive]}>{label}</Text>
@@ -722,12 +1023,13 @@ function AppContent() {
           {[
             ["home", "Menu"],
             ["orders", "Orders"],
+            ["notifications", unreadNotifications ? `Updates · ${unreadNotifications}` : "Updates"],
             ["account", user ? "Account" : "Sign in"],
           ].map(([id, label]) => (
             <Pressable
               key={id}
               accessibilityRole="button"
-              onPress={() => (id === "orders" ? (user ? void fetchOrders() : (setScreen("account"), setError("Please sign in to view your orders."))) : setScreen(id as Screen))}
+              onPress={() => navigateSection(id)}
               style={[styles.mobileNavLink, screen === id && styles.navLinkActive]}
             >
               <Text style={[styles.navText, screen === id && styles.navTextActive]}>{label}</Text>
@@ -821,18 +1123,30 @@ function AppContent() {
                       </Text>
                     </View>
                   ) : null}
+                  {item.bestseller || item.recommended || item.special ? (
+                    <View style={styles.productBadges}>
+                      {item.special ? <Text style={styles.productBadge}>Today’s special</Text> : null}
+                      {item.bestseller ? <Text style={styles.productBadge}>Bestseller</Text> : null}
+                      {item.recommended ? <Text style={styles.productBadge}>Recommended</Text> : null}
+                    </View>
+                  ) : null}
                 </View>
                 <View style={styles.productInfo}>
                   <Text style={styles.productCategory}>{category.name}</Text>
-                  <Text style={styles.productName}>{item.name}</Text>
+                  <Pressable accessibilityRole="button" onPress={() => { setSelectedMenuItem(item); setScreen("item"); }}>
+                    <Text style={styles.productName}>{item.name}</Text>
+                  </Pressable>
+                  {item.variantName ? <Text style={styles.productDescription}>Option · {item.variantName}</Text> : null}
                   {item.description ? <Text numberOfLines={2} style={styles.productDescription}>{item.description}</Text> : <Text numberOfLines={2} style={styles.productDescription}>Made fresh and served with care.</Text>}
+                  <Pressable accessibilityRole="button" onPress={() => { setSelectedMenuItem(item); setScreen("item"); }}>
+                    <Text style={styles.inlineLink}>View details</Text>
+                  </Pressable>
                   <View style={styles.productBottom}>
                     <Text style={styles.productPrice}>{money(item.price)}</Text>
                     <Button
                       label={cart[String(item.id)] ? `Add more · ${cart[String(item.id)].quantity}` : "Add"}
                       onPress={() => addToCart(item)}
                       compact
-                      disabled={config?.orderingEnabled === false}
                     />
                   </View>
                 </View>
@@ -850,9 +1164,65 @@ function AppContent() {
     </>
   );
 
+  const renderItemDetails = () => {
+    if (!selectedMenuItem) {
+      return <View style={styles.contentPanel}><Text style={styles.emptyTitle}>This menu item is no longer available.</Text><Button label="Back to menu" onPress={() => setScreen("home")} /></View>;
+    }
+    const category = categories.find((entry) => String(entry.id) === String(selectedMenuItem.categoryId));
+    const related = category?.items.filter((item) =>
+      item.available && String(item.id) !== String(selectedMenuItem.id),
+    ).slice(0, 4) || [];
+    return (
+      <View style={styles.contentPanel}>
+        <Pressable onPress={() => setScreen("home")} style={styles.backLink}><Text style={styles.backLinkText}>‹  Back to menu</Text></Pressable>
+        <View style={[styles.itemDetailCard, wide && styles.itemDetailCardWide]}>
+          {selectedMenuItem.imageUrl ? (
+            <Image source={{ uri: selectedMenuItem.imageUrl }} style={[styles.itemDetailImage, wide && styles.itemDetailImageWide]} resizeMode="cover" />
+          ) : (
+            <View style={[styles.itemDetailImage, wide && styles.itemDetailImageWide, styles.foodPlaceholder]}><Text style={styles.foodEmoji}>✦</Text><Text style={styles.foodPlaceholderText}>Freshly made</Text></View>
+          )}
+          <View style={styles.itemDetailCopy}>
+            <Text style={styles.productCategory}>{category?.name || "Surya Food Hub menu"}</Text>
+            <Text style={styles.itemDetailTitle}>{selectedMenuItem.name}</Text>
+            {selectedMenuItem.variantName ? <Text style={styles.productDescription}>Option · {selectedMenuItem.variantName}</Text> : null}
+            {selectedMenuItem.foodType ? <Text style={styles.statusDescription}>{titleCase(selectedMenuItem.foodType)} choice</Text> : null}
+            <Text style={styles.itemDetailDescription}>{selectedMenuItem.description || "Freshly prepared with care by Surya Food Hub."}</Text>
+            <Text style={styles.itemDetailPrice}>{money(selectedMenuItem.price)}</Text>
+            <Button
+              label={`Add to bag · ${money(selectedMenuItem.price)}`}
+              onPress={() => addToCart(selectedMenuItem)}
+            />
+          </View>
+        </View>
+        {related.length ? (
+          <View style={styles.relatedItems}>
+            <SectionTitle title="More from this category" />
+            {related.map((item) => (
+              <Pressable key={String(item.id)} onPress={() => { setSelectedMenuItem(item); setScreen("item"); }} style={styles.relatedItem}>
+                <Text style={styles.productName}>{item.name}{item.variantName ? ` · ${item.variantName}` : ""}</Text>
+                <Text style={styles.productPrice}>{money(item.price)}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
   const renderCart = () => (
     <View style={styles.contentPanel}>
       <SectionTitle title="Your bag" subtitle="A lovely meal is just a few steps away." />
+      {cartStorageError ? (
+        <View style={styles.cartRecovery}>
+          <Text style={styles.stateText}>A saved bag could not be read. Clear that damaged saved data to continue saving changes.</Text>
+          <Button label={busy ? "Clearing…" : "Clear unreadable saved bag"} kind="secondary" onPress={() => run(async () => {
+            await clearCart(cartStorageError.userId);
+            setCartStorageError(null);
+            setCartReady(true);
+            setNotice("Saved bag data cleared. Your current bag is ready to use.");
+          })} disabled={busy} compact />
+        </View>
+      ) : null}
       {!cartItems.length ? (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyIcon}>♡</Text>
@@ -864,12 +1234,23 @@ function AppContent() {
         <View style={[styles.checkoutColumns, wide && styles.checkoutColumnsWide]}>
           <View style={styles.checkoutMain}>
             <View style={styles.card}>
+              <View style={styles.subheadingRow}>
+                <Text style={styles.cardTitle}>Items in your bag</Text>
+                {confirmClearCart ? (
+                  <View style={styles.inlineActions}>
+                    <Pressable onPress={() => { setCart({}); setConfirmClearCart(false); }}><Text style={styles.deleteLink}>Confirm clear</Text></Pressable>
+                    <Pressable onPress={() => setConfirmClearCart(false)}><Text style={styles.inlineLink}>Keep items</Text></Pressable>
+                  </View>
+                ) : <Pressable onPress={() => setConfirmClearCart(true)}><Text style={styles.deleteLink}>Clear bag</Text></Pressable>}
+              </View>
               {cartItems.map(({ item, quantity }, index) => (
                 <View key={String(item.id)} style={[styles.cartLine, index > 0 && styles.borderTop]}>
-                  <View style={styles.cartThumb}><Text style={styles.cartThumbIcon}>✦</Text></View>
+                  {item.imageUrl ? <Image source={{ uri: item.imageUrl }} style={styles.cartThumb} resizeMode="cover" /> : <View style={styles.cartThumb}><Text style={styles.cartThumbIcon}>✦</Text></View>}
                   <View style={styles.cartItemCopy}>
                     <Text style={styles.productName}>{item.name}</Text>
+                    {item.variantName ? <Text style={styles.productDescription}>Option · {item.variantName}</Text> : null}
                     <Text style={styles.productDescription}>{money(item.price)} each</Text>
+                    {!item.available ? <Text style={styles.unavailableLabel}>Currently unavailable · remove to continue</Text> : null}
                   </View>
                   <View style={styles.quantityStepper}>
                     <Pressable accessibilityLabel="Remove one" onPress={() => changeQuantity(item.id, -1)} style={styles.quantityButton}><Text style={styles.quantityText}>−</Text></Pressable>
@@ -904,8 +1285,26 @@ function AppContent() {
                       <Text style={styles.addressText}>{[address.address_line_1, address.address_line_2, address.city, address.state, address.postal_code].filter(Boolean).join(", ")}</Text>
                       </View>
                     </Pressable>
-                  )) : <Text style={styles.stateText}>Save an address in your account before choosing delivery.</Text>}
+                  )) : user ? <Text style={styles.stateText}>Save an address in your account before choosing delivery.</Text> : (
+                    <View style={styles.guestCheckoutPrompt}>
+                      <Text style={styles.stateText}>Sign in or create an account to save an address and continue with delivery. Your bag will be kept.</Text>
+                      <View style={styles.inlineActions}>
+                        <Button label="Sign in" compact onPress={openCheckout} />
+                        <Button label="Create account" kind="secondary" compact onPress={() => { setReturnToCheckout(true); setAuthMode("register"); setScreen("account"); }} />
+                      </View>
+                    </View>
+                  )}
                 </View>
+              ) : null}
+              {fulfillment === "delivery" && user ? (
+                <Field
+                  label="Delivery instructions (optional)"
+                  value={deliveryInstructions}
+                  onChangeText={setDeliveryInstructions}
+                  multiline
+                  maxLength={500}
+                  placeholder="Gate code, landmark, or where to leave the order"
+                />
               ) : null}
               <Text style={[styles.cardTitle, styles.paymentTitle]}>Payment method</Text>
               <View style={styles.paymentOptions}>
@@ -922,7 +1321,12 @@ function AppContent() {
                   {config?.upi?.qrImageUrl ? <Image source={{ uri: config.upi.qrImageUrl }} style={styles.upiQr} resizeMode="contain" /> : null}
                   <View style={styles.upiCopy}>
                     <Text style={styles.upiTitle}>UPI payment details</Text>
-                    {config?.upi?.id ? <Text style={styles.upiId}>Pay to {config.upi.id}</Text> : null}
+                    {config?.upi?.id ? (
+                      <View style={styles.upiIdRow}>
+                        <Text style={styles.upiId}>Pay to {config.upi.id}</Text>
+                        <Pressable accessibilityRole="button" onPress={copyUpiId}><Text style={styles.inlineLink}>Copy UPI ID</Text></Pressable>
+                      </View>
+                    ) : null}
                     {config?.upi?.instructions ? <Text style={styles.upiInstructions}>{config.upi.instructions}</Text> : null}
                     <Text style={styles.upiInstructions}>Your order will remain payment pending until the team reviews your proof.</Text>
                   </View>
@@ -938,7 +1342,8 @@ function AppContent() {
             {fulfillment === "delivery" ? <SummaryLine label="Delivery" value={money(deliveryFee)} /> : null}
             <View style={[styles.summaryRow, styles.summaryTotal]}><Text style={styles.totalLabel}>Total</Text><Text style={styles.totalValue}>{money(total)}</Text></View>
             {Number(config?.fees.minimumOrder || 0) > subtotal ? <Text style={styles.minimumHint}>Minimum order: {money(config?.fees.minimumOrder)}</Text> : null}
-            <Button label={busy ? "Placing order…" : "Place order"} onPress={placeOrder} disabled={busy || !config?.orderingEnabled} />
+            <Button label={busy ? "Please wait…" : user ? "Place order" : "Sign in to checkout"} onPress={user ? placeOrder : openCheckout} disabled={busy || !config?.orderingEnabled} />
+            {!user ? <Button label="Create account" kind="secondary" onPress={() => { setReturnToCheckout(true); setAuthMode("register"); setScreen("account"); }} disabled={busy} /> : null}
             <Text style={styles.secureNote}>Your order is submitted securely to Surya Food Hub.</Text>
           </View>
         </View>
@@ -1031,10 +1436,10 @@ function AppContent() {
                   <Text style={styles.addressName}>{address.label}{address.is_default ? " · Default" : ""}</Text>
                   <Text style={styles.addressText}>{address.recipient_name} · {address.phone_number}</Text>
                   <Text style={styles.addressText}>{[address.address_line_1, address.address_line_2, address.city, address.state, address.postal_code].filter(Boolean).join(", ")}</Text>
-                  {address.phone_number ? <Text style={styles.addressText}>{String(address.phone_number)}</Text> : null}
                 </View>
                 <View style={styles.addressActions}>
                   <Pressable onPress={() => beginEditAddress(address)}><Text style={styles.inlineLink}>Edit</Text></Pressable>
+                  {!address.is_default ? <Pressable onPress={() => markDefaultAddress(address)}><Text style={styles.inlineLink}>Make default</Text></Pressable> : null}
                   <Pressable onPress={() => deleteAddress(address)}><Text style={styles.deleteLink}>Remove</Text></Pressable>
                 </View>
               </View>
@@ -1049,7 +1454,13 @@ function AppContent() {
     <View style={styles.contentPanel}>
       <SectionTitle title="Your orders" subtitle="Every good meal has a story. Here's yours." />
       {!user ? (
-        <View style={styles.emptyCard}><Text style={styles.emptyTitle}>Sign in to see your orders</Text><Button label="Sign in" onPress={() => setScreen("account")} /></View>
+        <View style={styles.emptyCard}>
+          <Text style={styles.emptyTitle}>Sign in to view your orders and track your deliveries.</Text>
+          <View style={styles.inlineActions}>
+            <Button label="Login" onPress={() => { setAuthMode("login"); setScreen("account"); }} />
+            <Button label="Create account" kind="secondary" onPress={() => { setAuthMode("register"); setScreen("account"); }} />
+          </View>
+        </View>
       ) : busy && !orders.length ? (
         <View style={styles.stateBox}><ActivityIndicator color={COLORS.green} /><Text style={styles.stateText}>Loading your orders…</Text></View>
       ) : orders.length ? (
@@ -1057,6 +1468,7 @@ function AppContent() {
           {orders.map((order) => (
             <Pressable key={orderId(order)} onPress={() => {
               setSelectedOrder(order);
+              setCancelConfirmationOpen(false);
               setScreen("order");
               void run(async () => { await refreshOrder(order.id); });
             }} style={styles.orderCard}>
@@ -1082,6 +1494,41 @@ function AppContent() {
     </View>
   );
 
+  const renderNotifications = () => (
+    <View style={styles.contentPanel}>
+      <SectionTitle title="Order updates" subtitle="Important updates from your Surya Food Hub orders." />
+      {!user ? (
+        <View style={styles.emptyCard}>
+          <Text style={styles.emptyTitle}>Sign in to view your private order updates.</Text>
+          <View style={styles.inlineActions}>
+            <Button label="Login" onPress={() => { setAuthMode("login"); setScreen("account"); }} />
+            <Button label="Create account" kind="secondary" onPress={() => { setAuthMode("register"); setScreen("account"); }} />
+          </View>
+        </View>
+      ) : notifications.length ? (
+        <View style={styles.notificationList}>
+          {notifications.map((notification) => (
+            <Pressable key={String(notification.id)} onPress={() => markNotificationRead(notification)} style={[styles.notificationCard, !notification.is_read && styles.notificationUnread]}>
+              <View style={styles.notificationHeading}>
+                <Text style={styles.orderName}>{notification.title}</Text>
+                {!notification.is_read ? <View style={styles.notificationDot} /> : null}
+              </View>
+              <Text style={styles.statusDescription}>{notification.body}</Text>
+              <Text style={styles.orderMeta}>{new Date(notification.created_at).toLocaleString()}</Text>
+              {notification.data?.order_id != null || notification.data?.orderId != null ? <Text style={styles.inlineLink}>View order update ›</Text> : null}
+            </Pressable>
+          ))}
+        </View>
+      ) : (
+        <View style={styles.emptyCard}>
+          <Text style={styles.emptyIcon}>✦</Text>
+          <Text style={styles.emptyTitle}>No updates yet</Text>
+          <Text style={styles.stateText}>Order updates will appear here.</Text>
+        </View>
+      )}
+    </View>
+  );
+
   const renderOrderDetail = () => {
     if (!selectedOrder) return <View style={styles.contentPanel}><Text style={styles.emptyTitle}>Choose an order to see its details.</Text><Button label="View orders" onPress={() => void fetchOrders()} /></View>;
     const order = selectedOrder;
@@ -1099,19 +1546,40 @@ function AppContent() {
         </View>
         <View style={[styles.checkoutColumns, wide && styles.checkoutColumnsWide]}>
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>What you ordered</Text>
+            <Text style={styles.cardTitle}>Order receipt</Text>
             {(order.items || []).map((line, index) => (
               <View key={`${line.menuItemId || line.name || index}`} style={styles.orderLine}>
                 <View style={styles.orderLineCopy}><Text style={styles.productName}>{line.name || "Menu item"}</Text><Text style={styles.productDescription}>Quantity · {line.quantity}</Text></View>
-                {line.total !== undefined || line.price !== undefined ? (
+                {line.subtotal !== undefined || line.price !== undefined ? (
                   <Text style={styles.lineTotal}>
-                    {money(line.total !== undefined ? Number(line.total) : Number(line.price) * line.quantity)}
+                    {money(line.subtotal !== undefined ? Number(line.subtotal) : Number(line.price) * line.quantity)}
                   </Text>
                 ) : null}
               </View>
             ))}
             {!order.items?.length ? <Text style={styles.stateText}>Order item details are not available.</Text> : null}
+            {order.subtotal !== undefined ? <SummaryLine label="Subtotal" value={money(order.subtotal)} /> : null}
+            {Number(order.discountAmount || 0) > 0 ? <SummaryLine label="Discount" value={`−${money(order.discountAmount)}`} /> : null}
+            {order.taxAmount !== undefined ? <SummaryLine label="Tax" value={money(order.taxAmount)} /> : null}
+            {Number(order.deliveryCharge || 0) > 0 ? <SummaryLine label="Delivery" value={money(order.deliveryCharge)} /> : null}
             <View style={[styles.summaryRow, styles.summaryTotal]}><Text style={styles.totalLabel}>Order total</Text><Text style={styles.totalValue}>{money(orderTotal(order))}</Text></View>
+            {order.fulfillmentType === "delivery" && order.deliveryAddress ? (
+              <View style={styles.receiptAddress}>
+                <Text style={styles.fieldLabel}>Delivery address</Text>
+                <Text style={styles.addressText}>
+                  {[
+                    order.deliveryAddress.address_line_1,
+                    order.deliveryAddress.address_line_2,
+                    order.deliveryAddress.city,
+                    order.deliveryAddress.state,
+                    order.deliveryAddress.postal_code,
+                  ].filter(Boolean).join(", ")}
+                </Text>
+                {typeof order.deliveryAddress.delivery_instructions === "string" && order.deliveryAddress.delivery_instructions ? (
+                  <Text style={styles.addressText}>Instructions: {order.deliveryAddress.delivery_instructions}</Text>
+                ) : null}
+              </View>
+            ) : null}
           </View>
           <View style={[styles.summaryCard, wide && styles.summaryCardWide]}>
             <Text style={styles.cardTitle}>Order status</Text>
@@ -1142,7 +1610,21 @@ function AppContent() {
                 )}
               </View>
             ) : null}
-            {canCancel(order) ? <Button label={busy ? "Cancelling…" : "Cancel order"} kind="danger" onPress={() => cancelOrder(order)} disabled={busy} /> : null}
+            {canCancel(order) ? (
+              cancelConfirmationOpen ? (
+                <View style={styles.cancelConfirmation}>
+                  <Text style={styles.statusDescription}>Cancel this order? This cannot be undone.</Text>
+                  <View style={styles.inlineActions}>
+                    <Button label={busy ? "Cancelling…" : "Confirm cancellation"} kind="danger" onPress={() => {
+                      setCancelConfirmationOpen(false);
+                      void cancelOrder(order);
+                    }} disabled={busy} compact />
+                    <Button label="Keep order" kind="quiet" onPress={() => setCancelConfirmationOpen(false)} compact />
+                  </View>
+                </View>
+              ) : <Button label="Cancel order" kind="danger" onPress={() => setCancelConfirmationOpen(true)} disabled={busy} />
+            ) : null}
+            <Button label="Reorder these items" kind="secondary" onPress={() => reorderOrder(order)} />
             <Button label={busy ? "Refreshing…" : "Refresh status"} kind="quiet" onPress={() => run(async () => { await refreshOrder(order.id); await loadOrders(); })} disabled={busy} />
           </View>
         </View>
@@ -1162,9 +1644,11 @@ function AppContent() {
         <View style={[styles.appShell, wide && styles.appShellWide]}>
           {renderErrors()}
           {screen === "home" ? renderMenu() : null}
+          {screen === "item" ? renderItemDetails() : null}
           {screen === "cart" ? renderCart() : null}
           {screen === "account" ? renderAccount() : null}
           {screen === "orders" ? renderOrders() : null}
+          {screen === "notifications" ? renderNotifications() : null}
           {screen === "order" ? renderOrderDetail() : null}
         </View>
         {renderFooter()}
@@ -1253,6 +1737,8 @@ const styles = StyleSheet.create({
   productCardMedium: { width: "48.5%" },
   productImageWrap: { height: 155, backgroundColor: "#f3eddf", position: "relative", alignItems: "center", justifyContent: "center" },
   productImage: { width: "100%", height: "100%" },
+  productBadges: { position: "absolute", right: 10, top: 10, alignItems: "flex-end", gap: 5, maxWidth: "70%" },
+  productBadge: { color: COLORS.green, fontSize: 9, fontWeight: "800", backgroundColor: "#fffaf0ed", borderRadius: 12, overflow: "hidden", paddingHorizontal: 8, paddingVertical: 5 },
   foodPlaceholder: { alignItems: "center", justifyContent: "center", width: "100%", height: "100%", backgroundColor: "#f3eddf" },
   foodEmoji: { color: "#d89b55", fontSize: 47 },
   foodPlaceholderText: { color: "#9c8765", marginTop: 6, fontSize: 11, fontWeight: "600", letterSpacing: 0.4 },
@@ -1264,6 +1750,19 @@ const styles = StyleSheet.create({
   productCategory: { color: "#a36f36", fontSize: 10, fontWeight: "800", textTransform: "uppercase", letterSpacing: 1.1 },
   productName: { color: COLORS.text, fontSize: 17, fontWeight: "800", marginTop: 5 },
   productDescription: { color: COLORS.muted, fontSize: 12, lineHeight: 18, marginTop: 5 },
+  itemDetailCard: { backgroundColor: COLORS.paper, borderRadius: 17, borderWidth: 1, borderColor: COLORS.line, padding: 16, gap: 20 },
+  itemDetailCardWide: { flexDirection: "row", alignItems: "center", padding: 22 },
+  itemDetailImage: { width: "100%", height: 250, borderRadius: 13, overflow: "hidden" },
+  itemDetailImageWide: { width: "48%", height: 310 },
+  itemDetailCopy: { flex: 1 },
+  itemDetailTitle: { color: COLORS.text, fontSize: 27, lineHeight: 34, fontWeight: "800", marginTop: 7 },
+  itemDetailDescription: { color: COLORS.muted, fontSize: 14, lineHeight: 22, marginTop: 13 },
+  itemDetailPrice: { color: COLORS.green, fontSize: 23, fontWeight: "800", marginTop: 16, marginBottom: 8 },
+  relatedItems: { marginTop: 30 },
+  relatedItem: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 13, borderTopWidth: 1, borderTopColor: COLORS.line },
+  cartRecovery: { backgroundColor: "#fff6e5", borderWidth: 1, borderColor: "#ead9b7", borderRadius: 13, padding: 15, alignItems: "center", marginBottom: 16 },
+  guestCheckoutPrompt: { alignItems: "flex-start", backgroundColor: "#f6f8f2", borderRadius: 12, padding: 14, marginTop: 10 },
+  unavailableLabel: { color: COLORS.red, fontSize: 10, fontWeight: "700", marginTop: 4 },
   productBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 16 },
   productPrice: { color: COLORS.green, fontSize: 17, fontWeight: "800" },
   button: { minHeight: 46, paddingHorizontal: 18, paddingVertical: 12, borderRadius: 11, alignItems: "center", justifyContent: "center", marginTop: 10 },
@@ -1325,6 +1824,7 @@ const styles = StyleSheet.create({
   upiCopy: { flex: 1, minWidth: 180 },
   upiTitle: { color: COLORS.text, fontWeight: "800", fontSize: 12, marginBottom: 4 },
   upiId: { color: COLORS.green, fontSize: 12, fontWeight: "700", marginBottom: 3 },
+  upiIdRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" },
   upiInstructions: { color: COLORS.muted, fontSize: 11, lineHeight: 16, marginTop: 3 },
   emptyCard: { alignItems: "center", justifyContent: "center", backgroundColor: COLORS.paper, borderWidth: 1, borderColor: COLORS.line, borderRadius: 17, padding: 38, marginTop: 4, minHeight: 210 },
   emptyIcon: { color: "#c79250", fontSize: 36, marginBottom: 8 },
@@ -1349,9 +1849,14 @@ const styles = StyleSheet.create({
   savedAddress: { flexDirection: "row", alignItems: "center", gap: 12, borderTopWidth: 1, borderTopColor: COLORS.line, paddingVertical: 15 },
   addressIcon: { width: 39, height: 39, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "#f1f4eb" },
   addressIconText: { color: COLORS.green, fontSize: 20 },
-  addressActions: { flexDirection: "row", gap: 4 },
+  addressActions: { flexDirection: "row", gap: 4, flexWrap: "wrap", justifyContent: "flex-end" },
   deleteLink: { color: COLORS.red, fontSize: 12, fontWeight: "700", padding: 5 },
   orderList: { gap: 12 },
+  notificationList: { gap: 10 },
+  notificationCard: { backgroundColor: COLORS.paper, borderColor: COLORS.line, borderWidth: 1, borderRadius: 14, padding: 16 },
+  notificationUnread: { borderColor: "#b6cdb4", backgroundColor: "#f8fbf6" },
+  notificationHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  notificationDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: COLORS.orange },
   orderCard: { flexDirection: "row", alignItems: "center", gap: 14, backgroundColor: COLORS.paper, borderColor: COLORS.line, borderWidth: 1, borderRadius: 15, padding: 16 },
   orderCardIcon: { width: 48, height: 48, borderRadius: 14, backgroundColor: "#f3eddf", alignItems: "center", justifyContent: "center" },
   orderIconText: { color: "#bf8b4e", fontSize: 22 },
@@ -1369,6 +1874,8 @@ const styles = StyleSheet.create({
   detailHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: "#f1eadc", borderRadius: 15, padding: 20, marginVertical: 12 },
   orderEyebrow: { color: "#a36529", fontSize: 10, fontWeight: "800", letterSpacing: 1.5 },
   detailTitle: { color: COLORS.green, fontSize: 23, fontWeight: "800", marginTop: 3 },
+  receiptAddress: { marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: COLORS.line },
+  cancelConfirmation: { backgroundColor: "#fff5f0", borderColor: "#f2d6cc", borderWidth: 1, borderRadius: 12, padding: 13, marginTop: 12 },
   orderLine: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 14, borderTopWidth: 1, borderTopColor: COLORS.line },
   orderLineCopy: { flex: 1 },
   statusDescription: { color: COLORS.muted, fontSize: 12, lineHeight: 20 },

@@ -8,12 +8,13 @@ Customer-facing Surya Food Hub ordering app built with Expo and React Native for
 
 - Node.js 20 or newer and npm
 - A reachable Surya Food Hub API
-- Set `EXPO_PUBLIC_API_URL` to the API origin (without a trailing slash) before starting Expo.
+- The app defaults to the Surya Food Hub API at `https://sfh-api-yadp.onrender.com`.
+- To use a different API, set `EXPO_PUBLIC_API_URL` to its origin (without a trailing slash) before starting Expo.
 
 For local development, create a `.env` file in this directory:
 
 ```env
-EXPO_PUBLIC_API_URL=https://your-api-host
+EXPO_PUBLIC_API_URL=https://sfh-api-yadp.onrender.com
 ```
 
 Expo inlines `EXPO_PUBLIC_*` values into the client bundle. Do not put secrets in this variable. Restart Expo after changing it.
@@ -46,9 +47,11 @@ npm run web:build
 
 ## App capabilities
 
-- Menu browsing, category filters, and search
-- Cart, fee summary, pickup/delivery checkout, and available payment methods
+- Guest menu browsing, category filters, search across dish descriptions and categories, and item details
+- A locally persisted guest cart, per-account cart synchronization, unavailable-item handling, and login-time cart merging
+- Pickup/delivery checkout with saved addresses, delivery instructions, server-calculated totals, and available payment methods
 - Customer registration/login (email or phone), profile, and saved addresses with current-location coordinates
-- Order history, order status/details, cancellation, and optional UPI payment-proof upload
+- Order history, receipt/details, cancellation confirmation, reorder, and optional UPI payment-proof upload
+- Customer order-update inbox with periodic refresh
 
 The app communicates only with the customer/auth API routes through the typed client in `src/api.ts`. Authentication tokens use Expo SecureStore on native and AsyncStorage on web. UPI payments remain pending until the restaurant confirms them.

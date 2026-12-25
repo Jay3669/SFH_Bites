@@ -8,6 +8,11 @@ export interface MenuItem {
   categoryId: number | string;
   foodType?: FoodType | null;
   imageUrl?: string | null;
+  variantName?: string | null;
+  recommended?: boolean;
+  bestseller?: boolean;
+  special?: boolean;
+  customizations?: Array<{ name: string; price: number }>;
   available: boolean;
 }
 
@@ -99,7 +104,20 @@ export interface CustomerOrder {
   [key: string]: unknown;
 }
 
-const BASE_URL = (process.env.EXPO_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
+export interface CustomerNotification {
+  id: number | string;
+  type: string;
+  title: string;
+  body: string;
+  data: Record<string, unknown>;
+  severity: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+const BASE_URL = (
+  process.env.EXPO_PUBLIC_API_URL || "https://sfh-api-yadp.onrender.com"
+).replace(/\/+$/, "");
 
 export class ApiError extends Error {
   statusCode?: number;
@@ -179,6 +197,12 @@ export const api = {
   }) =>
     request<CustomerUser>("/api/customer/profile", json("PUT", body)),
   addresses: () => request<{ addresses: Address[] }>("/api/customer/addresses"),
+  cart: () => request<{ items: { menuItemId: string; quantity: number }[] }>("/api/customer/cart"),
+  updateCart: (items: { menuItemId: MenuItem["id"]; quantity: number }[]) =>
+    request<{ items: { menuItemId: string | number; quantity: number }[] }>(
+      "/api/customer/cart",
+      json("PUT", { items }),
+    ),
   createAddress: (body: Omit<Address, "id">) =>
     request<Address>("/api/customer/addresses", json("POST", body)),
   updateAddress: (id: Address["id"], body: Omit<Address, "id">) =>
@@ -192,6 +216,7 @@ export const api = {
     fulfillmentType: "pickup" | "delivery";
     paymentMethod: "pay_at_restaurant" | "cash_on_delivery" | "upi";
     addressId?: Address["id"];
+    deliveryInstructions?: string;
     items: { menuItemId: MenuItem["id"]; quantity: number }[];
     idempotencyKey: string;
   }) => request<{ order: CustomerOrder }>("/api/customer/orders", json("POST", body)),
@@ -204,6 +229,12 @@ export const api = {
   ),
   cancelOrder: (id: CustomerOrder["id"]) =>
     request<Record<string, never>>(`/api/customer/orders/${encodeURIComponent(id)}/cancel`, json("POST")),
+  notifications: () =>
+    request<{ notifications: CustomerNotification[]; unreadCount: number }>("/api/notifications?limit=50"),
+  markNotificationRead: (id: CustomerNotification["id"]) =>
+    request<unknown>(`/api/notifications/${encodeURIComponent(String(id))}/read`, json("PATCH")),
+  requestPasswordReset: (email: string) =>
+    request<Record<string, unknown>>("/api/auth/forgot-password", json("POST", { email })),
 };
 
 export function getApiBaseUrl() {
