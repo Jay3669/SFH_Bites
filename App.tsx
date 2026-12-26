@@ -986,9 +986,6 @@ function AppContent() {
         throw new Error("Remove unavailable items from your bag before checkout.");
       }
       if (cartItems.length > 50) throw new Error("An order can contain up to 50 different menu items.");
-      if (subtotal < Number(config.fees.minimumOrder || 0)) {
-        throw new Error(`The minimum order is ${money(config.fees.minimumOrder)}.`);
-      }
       if (fulfillment === "delivery" && !config.deliveryEnabled) throw new Error("Delivery is currently unavailable.");
       if (fulfillment === "pickup" && !config.pickupEnabled) throw new Error("Pickup is currently unavailable.");
       if (fulfillment === "delivery" && !checkoutAddress) throw new Error("Choose a saved delivery address.");
@@ -1990,7 +1987,6 @@ function AppContent() {
             <SummaryLine label={`Tax${config?.fees.taxRate ? ` (${config.fees.taxRate}%)` : ""}`} value={money(tax)} />
             {fulfillment === "delivery" ? <SummaryLine label="Delivery" value={money(deliveryFee)} /> : null}
             <View style={[styles.summaryRow, styles.summaryTotal]}><Text style={styles.totalLabel}>Total</Text><Text style={styles.totalValue}>{money(total)}</Text></View>
-            {Number(config?.fees.minimumOrder || 0) > subtotal ? <Text style={styles.minimumHint}>Minimum order: {money(config?.fees.minimumOrder)}</Text> : null}
             <Button label={busy ? "Please wait…" : user ? "Place order" : "Sign in to checkout"} onPress={user ? placeOrder : openCheckout} disabled={busy || !config?.orderingEnabled} />
             {!user ? <Button label="Create account" kind="secondary" onPress={() => { setReturnToCheckout(true); setAuthMode("register"); setScreen("account"); }} disabled={busy} /> : null}
             <Text style={styles.secureNote}>Your order is submitted securely to Surya Food Hub.</Text>
@@ -2825,7 +2821,6 @@ const styles = StyleSheet.create({
   summaryTotal: { borderTopWidth: 1, borderTopColor: COLORS.line, marginTop: 8, paddingTop: 15, marginBottom: 5 },
   totalLabel: { color: COLORS.text, fontSize: 15, fontWeight: "800" },
   totalValue: { color: COLORS.green, fontSize: 20, fontWeight: "800" },
-  minimumHint: { color: COLORS.red, fontSize: 11, marginBottom: 9 },
   secureNote: { color: COLORS.muted, fontSize: 11, lineHeight: 17, textAlign: "center", marginTop: 12 },
   cartLine: { flexDirection: "row", alignItems: "center", minHeight: 78, paddingVertical: 13, gap: 13 },
   cartLineCompact: { flexWrap: "wrap", columnGap: 10, rowGap: 8 },
