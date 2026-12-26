@@ -825,6 +825,7 @@ function AppContent() {
       await clearToken();
       setApiToken(null);
       setUser(null);
+      setAuthMode("login");
       setAddresses([]);
       setOrders([]);
       setCart({});
