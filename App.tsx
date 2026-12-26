@@ -69,6 +69,7 @@ const LOCAL_LOGO = require("./assets/sfh-logo.png");
 const SHOW_PASSWORD_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 6C8.76722 6 5.95965 8.31059 4.2048 11.7955C4.17609 11.8526 4.15483 11.8948 4.1369 11.9316C4.12109 11.964 4.11128 11.9853 4.10486 12C4.11128 12.0147 4.12109 12.036 4.1369 12.0684C4.15483 12.1052 4.17609 12.1474 4.2048 12.2045C5.95965 15.6894 8.76722 18 12 18C15.2328 18 18.0404 15.6894 19.7952 12.2045C19.8239 12.1474 19.8452 12.1052 19.8631 12.0684C19.8789 12.036 19.8888 12.0147 19.8952 12C19.8888 11.9853 19.8789 11.964 19.8631 11.9316C19.8452 11.8948 19.8239 11.8526 19.7952 11.7955C18.0404 8.31059 15.2328 6 12 6ZM2.41849 10.896C4.35818 7.04403 7.7198 4 12 4C16.2802 4 19.6419 7.04403 21.5815 10.896C21.5886 10.91 21.5958 10.9242 21.6032 10.9389C21.6945 11.119 21.8124 11.3515 21.8652 11.6381C21.9071 11.8661 21.9071 12.1339 21.8652 12.3619C21.8124 12.6485 21.6945 12.8811 21.6032 13.0611C21.5958 13.0758 21.5886 13.09 21.5815 13.104C19.6419 16.956 16.2802 20 12 20C7.7198 20 4.35818 16.956 2.41849 13.104C2.41148 13.09 2.40424 13.0758 2.39682 13.0611C2.3055 12.881 2.18759 12.6485 2.13485 12.3619C2.09291 12.1339 2.09291 11.8661 2.13485 11.6381C2.18759 11.3515 2.3055 11.119 2.39682 10.9389C2.40424 10.9242 2.41148 10.91 2.41849 10.896ZM12 10C10.8954 10 10 10.8954 10 12C10 13.1046 10.8954 14 12 14C13.1046 14 14 13.1046 14 12C14 10.8954 13.1046 10 12 10ZM8.00002 12C8.00002 9.79086 9.79088 8 12 8C14.2092 8 16 9.79086 16 12C16 14.2091 14.2092 16 12 16C9.79088 16 8.00002 14.2091 8.00002 12Z" fill="#0F1729"/></svg>`;
 const HIDE_PASSWORD_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="M876.8 156.8c0-9.6-3.2-16-9.6-22.4-6.4-6.4-12.8-9.6-22.4-9.6-9.6 0-16 3.2-22.4 9.6L736 220.8c-64-32-137.6-51.2-224-60.8-160 16-288 73.6-377.6 176C44.8 438.4 0 496 0 512s48 73.6 134.4 176c22.4 25.6 44.8 48 73.6 67.2l-86.4 89.6c-6.4 6.4-9.6 12.8-9.6 22.4 0 9.6 3.2 16 9.6 22.4 6.4 6.4 12.8 9.6 22.4 9.6 9.6 0 16-3.2 22.4-9.6l704-710.4c3.2-6.4 6.4-12.8 6.4-22.4Zm-646.4 528c-76.8-70.4-128-128-153.6-172.8 28.8-48 80-105.6 153.6-172.8C304 272 400 230.4 512 224c64 3.2 124.8 19.2 176 44.8l-54.4 54.4C598.4 300.8 560 288 512 288c-64 0-115.2 22.4-160 64s-64 96-64 160c0 48 12.8 89.6 35.2 124.8L256 707.2c-9.6-6.4-19.2-16-25.6-22.4Zm140.8-96c-12.8-22.4-19.2-48-19.2-76.8 0-44.8 16-83.2 48-112 32-28.8 67.2-48 112-48 28.8 0 54.4 6.4 73.6 19.2L371.2 588.8ZM889.599 336c-12.8-16-28.8-28.8-41.6-41.6l-48 48c73.6 67.2 124.8 124.8 150.4 169.6-28.8 48-80 105.6-153.6 172.8-73.6 67.2-172.8 108.8-284.8 115.2-51.2-3.2-99.2-12.8-140.8-28.8l-48 48c57.6 22.4 118.4 38.4 188.8 44.8 160-16 288-73.6 377.6-176C979.199 585.6 1024 528 1024 512s-48.001-73.6-134.401-176Z" fill="#000000"/><path d="M511.998 672c-12.8 0-25.6-3.2-38.4-6.4l-51.2 51.2c28.8 12.8 57.6 19.2 89.6 19.2 64 0 115.2-22.4 160-64 41.6-41.6 64-96 64-160 0-32-6.4-64-19.2-89.6l-51.2 51.2c3.2 12.8 6.4 25.6 6.4 38.4 0 44.8-16 83.2-48 112-32 28.8-67.2 48-112 48Z" fill="#000000"/></svg>`;
 const BELL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-5.5-1.7-2V9a5.3 5.3 0 0 0-4.3-5.2V3a1 1 0 1 0-2 0v.8A5.3 5.3 0 0 0 6.7 9v5.5l-1.7 2A1.25 1.25 0 0 0 6 18.5h12a1.25 1.25 0 0 0 .97-2Z" fill="currentColor"/></svg>`;
+const HEART_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 21.1 10.55 19.8C5.4 15.15 2 12.08 2 8.32 2 5.25 4.42 2.9 7.5 2.9c1.74 0 3.41.81 4.5 2.08A6.04 6.04 0 0 1 16.5 2.9c3.08 0 5.5 2.35 5.5 5.42 0 3.76-3.4 6.83-8.55 11.48L12 21.1Z" fill="currentColor"/></svg>`;
 
 const money = (value?: number | string) =>
   `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -1552,9 +1553,12 @@ function AppContent() {
                     })}
                     style={styles.wishlistButton}
                   >
-                    <Text style={[styles.wishlistIcon, wishlist.has(String(item.id)) && styles.wishlistIconSelected]}>
-                      {wishlist.has(String(item.id)) ? "♥" : "♡"}
-                    </Text>
+                    <SvgXml
+                      xml={HEART_SVG}
+                      width={20}
+                      height={20}
+                      color={wishlist.has(String(item.id)) ? "#c84a3a" : "#718078"}
+                    />
                   </Pressable>
                   {item.foodType ? (
                     <View style={styles.foodTag}>
@@ -2268,7 +2272,7 @@ function AppContent() {
                     })}
                     style={styles.wishlistButton}
                   >
-                    <Text style={[styles.wishlistIcon, styles.wishlistIconSelected]}>♥</Text>
+                    <SvgXml xml={HEART_SVG} width={20} height={20} color="#c84a3a" />
                   </Pressable>
                 </View>
                 <View style={styles.productInfo}>
@@ -2764,10 +2768,10 @@ const styles = StyleSheet.create({
   productCardMedium: { width: "48.5%" },
   productImageWrap: { height: 155, backgroundColor: "#f3eddf", position: "relative", alignItems: "center", justifyContent: "center" },
   productImage: { width: "100%", height: "100%" },
-  wishlistButton: { position: "absolute", left: 10, top: 10, width: 34, height: 34, borderRadius: 17, backgroundColor: "rgba(255,255,255,0.94)", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#eeeae0" },
+  wishlistButton: { position: "absolute", right: 10, top: 10, width: 38, height: 38, borderRadius: 19, backgroundColor: "#ffffff", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#e5e3da", zIndex: 20, elevation: 6, shadowColor: "#000", shadowOpacity: 0.12, shadowRadius: 4, shadowOffset: { width: 0, height: 2 } },
   wishlistIcon: { color: COLORS.muted, fontSize: 18, lineHeight: 20 },
   wishlistIconSelected: { color: "#c84a3a" },
-  productBadges: { position: "absolute", right: 10, top: 10, alignItems: "flex-end", gap: 5, maxWidth: "70%" },
+  productBadges: { position: "absolute", left: 10, bottom: 10, alignItems: "flex-start", gap: 5, maxWidth: "70%" },
   productBadge: { color: COLORS.green, fontSize: 9, fontWeight: "800", backgroundColor: "#fffaf0ed", borderRadius: 12, overflow: "hidden", paddingHorizontal: 8, paddingVertical: 5 },
   foodPlaceholder: { alignItems: "center", justifyContent: "center", width: "100%", height: "100%", backgroundColor: "#f3eddf" },
   foodEmoji: { color: "#d89b55", fontSize: 47 },
