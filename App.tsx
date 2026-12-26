@@ -50,13 +50,27 @@ const LOCAL_LOGO = require("./assets/sfh-logo.png");
 
 const money = (value?: number | string) =>
   `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const dateFormatter = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+const timeFormatter = new Intl.DateTimeFormat("en-US", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: true,
+});
+const formatDateTime = (value?: string | null) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${dateFormatter.format(date)} · ${timeFormatter.format(date)}`;
+};
 const orderId = (order: CustomerOrder) => String(order.id);
 const orderTotal = (order: CustomerOrder) => Number(order.totalAmount || 0);
 const orderStatus = (order: CustomerOrder) => order.orderStatus;
-const orderDate = (order: CustomerOrder) => {
-  const value = order.createdAt;
-  return value ? new Date(value).toLocaleDateString() : "";
-};
+const orderDate = (order: CustomerOrder) => formatDateTime(order.createdAt);
 const titleCase = (value?: string) =>
   (value || "pending").replace(/[_-]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 const errorText = (error: unknown) =>
@@ -602,6 +616,8 @@ function AppContent() {
       if (returnToCheckout) {
         setScreen("cart");
         setReturnToCheckout(false);
+      } else if (authMode === "register") {
+        setScreen("home");
       }
       setNotice(authMode === "register" ? "Your account is ready." : "Welcome back.");
     });
@@ -1527,7 +1543,7 @@ function AppContent() {
                 {!notification.is_read ? <View style={styles.notificationDot} /> : null}
               </View>
               <Text style={styles.statusDescription}>{notification.body}</Text>
-              <Text style={styles.orderMeta}>{new Date(notification.created_at).toLocaleString()}</Text>
+              <Text style={styles.orderMeta}>{formatDateTime(notification.created_at)}</Text>
               {notification.data?.order_id != null || notification.data?.orderId != null ? <Text style={styles.inlineLink}>View order update ›</Text> : null}
             </Pressable>
           ))}
