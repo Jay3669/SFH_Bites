@@ -219,6 +219,7 @@ function AppContent() {
   const { width } = useWindowDimensions();
   const wide = width >= 900;
   const compact = width < 620;
+  const narrow = width < 380;
   const medium = width >= 620 && width < 900;
   const [screen, setScreen] = useState<Screen>("home");
   const [config, setConfig] = useState<CustomerConfig | null>(null);
@@ -978,7 +979,7 @@ function AppContent() {
 
   const renderHeader = () => (
     <View style={styles.header}>
-      <View style={[styles.headerInner, compact && styles.headerCompact]}>
+      <View style={[styles.headerInner, compact && styles.headerCompact, narrow && styles.headerNarrow]}>
         <Pressable
           accessibilityRole="button"
           onPress={() => {
@@ -987,15 +988,21 @@ function AppContent() {
           }}
           style={styles.brand}
         >
-          <Image source={LOCAL_LOGO} style={styles.logo} resizeMode="contain" />
+          <Image source={LOCAL_LOGO} style={[styles.logo, narrow && styles.logoNarrow]} resizeMode="contain" />
           <View>
-            <Text style={styles.brandName}>{config?.brandName || "Surya Food Hub"}</Text>
+            <Text style={[styles.brandName, narrow && styles.brandNameNarrow]}>{config?.brandName || "Surya Food Hub"}</Text>
             {!compact ? <Text style={styles.brandTag}>Fresh, hearty, made with love</Text> : null}
           </View>
         </Pressable>
         {compact ? (
-          <Pressable accessibilityRole="button" onPress={() => setScreen("cart")} style={styles.bagButton}>
-            <Text style={styles.bagText}>Bag{itemCount ? ` · ${itemCount}` : ""}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Cart${itemCount ? `, ${itemCount} items` : ""}`}
+            onPress={() => setScreen("cart")}
+            style={styles.cartButton}
+          >
+            <Text style={styles.cartIcon}>🛒</Text>
+            {itemCount ? <Text style={styles.cartCount}>{itemCount}</Text> : null}
           </Pressable>
         ) : <View style={styles.navigation}>
           {[
@@ -1013,8 +1020,14 @@ function AppContent() {
               <Text style={[styles.navText, screen === id && styles.navTextActive]}>{label}</Text>
             </Pressable>
           ))}
-          <Pressable accessibilityRole="button" onPress={() => setScreen("cart")} style={styles.bagButton}>
-            <Text style={styles.bagText}>Bag{itemCount ? ` · ${itemCount}` : ""}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Cart${itemCount ? `, ${itemCount} items` : ""}`}
+            onPress={() => setScreen("cart")}
+            style={styles.cartButton}
+          >
+            <Text style={styles.cartIcon}>🛒</Text>
+            {itemCount ? <Text style={styles.cartCount}>{itemCount}</Text> : null}
           </Pressable>
         </View>}
       </View>
@@ -1030,9 +1043,9 @@ function AppContent() {
               key={id}
               accessibilityRole="button"
               onPress={() => navigateSection(id)}
-              style={[styles.mobileNavLink, screen === id && styles.navLinkActive]}
+              style={[styles.mobileNavLink, narrow && styles.mobileNavLinkNarrow, screen === id && styles.navLinkActive]}
             >
-              <Text style={[styles.navText, screen === id && styles.navTextActive]}>{label}</Text>
+              <Text numberOfLines={1} style={[styles.navText, styles.mobileNavText, narrow && styles.mobileNavTextNarrow, screen === id && styles.navTextActive]}>{label}</Text>
             </Pressable>
           ))}
         </View>
@@ -1062,7 +1075,7 @@ function AppContent() {
         </View> : null}
       </View>
       <View style={styles.menuArea}>
-        <View style={styles.menuHeadingRow}>
+        <View style={[styles.menuHeadingRow, compact && styles.menuHeadingRowCompact]}>
           <SectionTitle title="Our menu" subtitle="A few favourites, prepared fresh for you." />
           {config?.orderingEnabled === false ? (
             <Text style={styles.closedBadge}>Ordering unavailable</Text>
@@ -1179,7 +1192,7 @@ function AppContent() {
           {selectedMenuItem.imageUrl ? (
             <Image source={{ uri: selectedMenuItem.imageUrl }} style={[styles.itemDetailImage, wide && styles.itemDetailImageWide]} resizeMode="cover" />
           ) : (
-            <View style={[styles.itemDetailImage, wide && styles.itemDetailImageWide, styles.foodPlaceholder]}><Text style={styles.foodEmoji}>✦</Text><Text style={styles.foodPlaceholderText}>Freshly made</Text></View>
+            <View style={[styles.foodPlaceholder, styles.itemDetailImage, wide && styles.itemDetailImageWide]}><Text style={styles.foodEmoji}>✦</Text><Text style={styles.foodPlaceholderText}>Freshly made</Text></View>
           )}
           <View style={styles.itemDetailCopy}>
             <Text style={styles.productCategory}>{category?.name || "Surya Food Hub menu"}</Text>
@@ -1244,9 +1257,9 @@ function AppContent() {
                 ) : <Pressable onPress={() => setConfirmClearCart(true)}><Text style={styles.deleteLink}>Clear bag</Text></Pressable>}
               </View>
               {cartItems.map(({ item, quantity }, index) => (
-                <View key={String(item.id)} style={[styles.cartLine, index > 0 && styles.borderTop]}>
+                <View key={String(item.id)} style={[styles.cartLine, compact && styles.cartLineCompact, index > 0 && styles.borderTop]}>
                   {item.imageUrl ? <Image source={{ uri: item.imageUrl }} style={styles.cartThumb} resizeMode="cover" /> : <View style={styles.cartThumb}><Text style={styles.cartThumbIcon}>✦</Text></View>}
-                  <View style={styles.cartItemCopy}>
+                  <View style={[styles.cartItemCopy, compact && styles.cartItemCopyCompact]}>
                     <Text style={styles.productName}>{item.name}</Text>
                     {item.variantName ? <Text style={styles.productDescription}>Option · {item.variantName}</Text> : null}
                     <Text style={styles.productDescription}>{money(item.price)} each</Text>
@@ -1641,7 +1654,7 @@ function AppContent() {
       <StatusBar style="dark" />
       {renderHeader()}
       <ScrollView style={styles.pageScroll} contentContainerStyle={styles.pageContent} keyboardShouldPersistTaps="handled">
-        <View style={[styles.appShell, wide && styles.appShellWide]}>
+        <View style={[styles.appShell, wide && styles.appShellWide, compact && styles.appShellCompact, narrow && styles.appShellNarrow]}>
           {renderErrors()}
           {screen === "home" ? renderMenu() : null}
           {screen === "item" ? renderItemDetails() : null}
@@ -1684,24 +1697,33 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.cream },
   header: { backgroundColor: COLORS.paper, borderBottomWidth: 1, borderBottomColor: COLORS.line, zIndex: 2 },
   headerInner: { width: "100%", maxWidth: 1240, minHeight: 82, alignSelf: "center", paddingHorizontal: 26, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16 },
-  headerCompact: { minHeight: 66, paddingHorizontal: 16 },
+  headerCompact: { minHeight: 66, paddingHorizontal: 12 },
+  headerNarrow: { minHeight: 58, paddingHorizontal: 10 },
   brand: { flexDirection: "row", alignItems: "center", gap: 12, flexShrink: 1 },
   logo: { width: 56, height: 56 },
+  logoNarrow: { width: 44, height: 44 },
   brandName: { color: COLORS.green, fontSize: 19, fontWeight: "800", letterSpacing: -0.5 },
+  brandNameNarrow: { fontSize: 16 },
   brandTag: { color: COLORS.muted, fontSize: 11, marginTop: 3, letterSpacing: 0.2 },
   navigation: { flexDirection: "row", alignItems: "center", gap: 6 },
   mobileNavigation: { flexDirection: "row", justifyContent: "space-around", borderTopWidth: 1, borderTopColor: COLORS.line, paddingHorizontal: 8, paddingVertical: 7 },
-  mobileNavLink: { paddingHorizontal: 18, paddingVertical: 8, borderRadius: 18 },
+  mobileNavLink: { flex: 1, minWidth: 0, alignItems: "center", paddingHorizontal: 6, paddingVertical: 8, borderRadius: 18 },
+  mobileNavLinkNarrow: { paddingHorizontal: 2 },
+  mobileNavText: { fontSize: 12 },
+  mobileNavTextNarrow: { fontSize: 10 },
   navLink: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 20 },
   navLinkActive: { backgroundColor: "#edf4ee" },
   navText: { color: COLORS.muted, fontSize: 13, fontWeight: "600" },
   navTextActive: { color: COLORS.green, fontWeight: "700" },
-  bagButton: { borderRadius: 22, paddingHorizontal: 18, paddingVertical: 12, backgroundColor: COLORS.green, marginLeft: 4 },
-  bagText: { color: "#fff", fontWeight: "700", fontSize: 13 },
+  cartButton: { width: 42, height: 42, marginLeft: 4, alignItems: "center", justifyContent: "center", position: "relative" },
+  cartIcon: { color: COLORS.green, fontSize: 21 },
+  cartCount: { position: "absolute", top: 0, right: 0, minWidth: 17, height: 17, paddingHorizontal: 4, borderRadius: 9, overflow: "hidden", backgroundColor: COLORS.green, color: "#fff", textAlign: "center", fontWeight: "800", fontSize: 10, lineHeight: 17 },
   pageScroll: { flex: 1 },
   pageContent: { flexGrow: 1 },
   appShell: { width: "100%", maxWidth: 1240, alignSelf: "center", paddingHorizontal: 24, paddingBottom: 44 },
   appShellWide: { paddingHorizontal: 34 },
+  appShellCompact: { paddingHorizontal: 18 },
+  appShellNarrow: { paddingHorizontal: 14 },
   hero: { minHeight: 330, marginTop: 26, marginBottom: 42, padding: 42, borderRadius: 24, backgroundColor: "#f1eadc", flexDirection: "row", alignItems: "center", justifyContent: "space-between", overflow: "hidden" },
   heroCompact: { minHeight: 280, padding: 23, marginTop: 18, marginBottom: 32 },
   heroMedium: { padding: 30, minHeight: 300 },
@@ -1717,6 +1739,7 @@ const styles = StyleSheet.create({
   heroArtCaption: { color: COLORS.green, fontSize: 10, fontWeight: "700", marginTop: -6 },
   menuArea: { paddingBottom: 20 },
   menuHeadingRow: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 12 },
+  menuHeadingRowCompact: { alignItems: "flex-start", flexDirection: "column", gap: 0 },
   sectionTitleWrap: { marginBottom: 20 },
   sectionTitle: { fontSize: 27, color: COLORS.dark, fontWeight: "800", letterSpacing: -0.7 },
   sectionSubtitle: { marginTop: 5, color: COLORS.muted, fontSize: 14, lineHeight: 21 },
@@ -1791,10 +1814,12 @@ const styles = StyleSheet.create({
   minimumHint: { color: COLORS.red, fontSize: 11, marginBottom: 9 },
   secureNote: { color: COLORS.muted, fontSize: 11, lineHeight: 17, textAlign: "center", marginTop: 12 },
   cartLine: { flexDirection: "row", alignItems: "center", minHeight: 78, paddingVertical: 13, gap: 13 },
+  cartLineCompact: { flexWrap: "wrap", columnGap: 10, rowGap: 8 },
   borderTop: { borderTopWidth: 1, borderTopColor: COLORS.line },
   cartThumb: { width: 52, height: 52, borderRadius: 12, backgroundColor: "#f3eddf", alignItems: "center", justifyContent: "center" },
   cartThumbIcon: { color: "#c28b4e", fontSize: 22 },
   cartItemCopy: { flex: 1, minWidth: 80 },
+  cartItemCopyCompact: { minWidth: 130 },
   quantityStepper: { flexDirection: "row", alignItems: "center", gap: 10 },
   quantityButton: { width: 30, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 9, backgroundColor: "#f2f0e9" },
   quantityText: { color: COLORS.green, fontSize: 18, fontWeight: "700", lineHeight: 20 },
