@@ -36,6 +36,7 @@ import { clearCart, clearToken, readCart, readToken, saveCart, saveToken } from 
 type Screen = "home" | "cart" | "account" | "orders" | "order" | "item" | "notifications";
 type FoodTypeFilter = "all" | "veg" | "nonVeg";
 const SCREENS: Screen[] = ["home", "cart", "account", "orders", "order", "item", "notifications"];
+const MAX_ITEM_QUANTITY = 5;
 type Cart = Record<string, { item: MenuItem; quantity: number }>;
 type PaymentMethod = "pay_at_restaurant" | "cash_on_delivery" | "upi";
 
@@ -99,7 +100,7 @@ function refreshCartItems(cart: Cart, categories: MenuCategory[]): Cart {
     const current = catalog.get(id);
     return [id, {
       item: current || { ...entry.item, available: false },
-      quantity: entry.quantity,
+      quantity: Math.min(MAX_ITEM_QUANTITY, entry.quantity),
     }];
   }));
 }
@@ -110,7 +111,7 @@ function mergeCarts(base: Cart, added: Cart, categories: MenuCategory[]): Cart {
     const existing = result[id];
     result[id] = {
       item: entry.item.available ? entry.item : existing?.item || entry.item,
-      quantity: Math.min(50, (existing?.quantity || 0) + entry.quantity),
+      quantity: Math.min(MAX_ITEM_QUANTITY, (existing?.quantity || 0) + entry.quantity),
     };
   }
   return result;
@@ -131,7 +132,7 @@ function cartFromRemote(
       categoryId: "",
       available: false,
     };
-    return [id, { item, quantity }];
+    return [id, { item, quantity: Math.min(MAX_ITEM_QUANTITY, quantity) }];
   }));
 }
 
@@ -590,15 +591,17 @@ function AppContent() {
     });
 
   const addToCart = (item: MenuItem) => {
-    if ((cart[String(item.id)]?.quantity || 0) >= 50) {
-      setError("The API allows up to 50 of each menu item per order.");
+    if ((cart[String(item.id)]?.quantity || 0) >= MAX_ITEM_QUANTITY) {
+      setError("You can add up to 5 of each menu item.");
       return;
     }
     setCart((current) => {
       const key = String(item.id);
+      const quantity = current[key]?.quantity || 0;
+      if (quantity >= MAX_ITEM_QUANTITY) return current;
       return {
         ...current,
-        [key]: { item, quantity: (current[key]?.quantity || 0) + 1 },
+        [key]: { item, quantity: quantity + 1 },
       };
     });
     setNotice(`${item.name} added to your bag.`);
@@ -606,8 +609,8 @@ function AppContent() {
   };
 
   const changeQuantity = (itemId: MenuItem["id"], delta: number) => {
-    if (delta > 0 && (cart[String(itemId)]?.quantity || 0) >= 50) {
-      setError("The API allows up to 50 of each menu item per order.");
+    if (delta > 0 && (cart[String(itemId)]?.quantity || 0) >= MAX_ITEM_QUANTITY) {
+      setError("You can add up to 5 of each menu item.");
       return;
     }
     setCart((current) => {
@@ -615,7 +618,7 @@ function AppContent() {
       const key = String(itemId);
       const quantity = (next[key]?.quantity || 0) + delta;
       if (quantity <= 0) delete next[key];
-      else next[key] = { ...next[key], quantity };
+      else next[key] = { ...next[key], quantity: Math.min(MAX_ITEM_QUANTITY, quantity) };
       return next;
     });
   };
@@ -1043,7 +1046,7 @@ function AppContent() {
       const id = String(item.id);
       additions[id] = {
         item,
-        quantity: Math.min(50, (additions[id]?.quantity || 0) + Number(line.quantity)),
+        quantity: Math.min(MAX_ITEM_QUANTITY, (additions[id]?.quantity || 0) + Number(line.quantity)),
       };
     }
     setCart(mergeCarts(cart, additions, categories));
@@ -1274,8 +1277,11 @@ function AppContent() {
                   <View style={styles.productBottom}>
                     <Text style={styles.productPrice}>{money(item.price)}</Text>
                     <Button
-                      label={cart[String(item.id)] ? `Add more · ${cart[String(item.id)].quantity}` : "Add"}
+                      label={(cart[String(item.id)]?.quantity || 0) >= MAX_ITEM_QUANTITY
+                        ? "Limit reached · 5"
+                        : cart[String(item.id)] ? `Add more · ${cart[String(item.id)].quantity}` : "Add"}
                       onPress={() => addToCart(item)}
+                      disabled={(cart[String(item.id)]?.quantity || 0) >= MAX_ITEM_QUANTITY}
                       compact
                     />
                   </View>
@@ -1319,8 +1325,11 @@ function AppContent() {
             <Text style={styles.itemDetailDescription}>{selectedMenuItem.description || "Freshly prepared with care by Surya Food Hub."}</Text>
             <Text style={styles.itemDetailPrice}>{money(selectedMenuItem.price)}</Text>
             <Button
-              label={`Add to bag · ${money(selectedMenuItem.price)}`}
+              label={(cart[String(selectedMenuItem.id)]?.quantity || 0) >= MAX_ITEM_QUANTITY
+                ? "Limit reached · 5"
+                : `Add to bag · ${money(selectedMenuItem.price)}`}
               onPress={() => addToCart(selectedMenuItem)}
+              disabled={(cart[String(selectedMenuItem.id)]?.quantity || 0) >= MAX_ITEM_QUANTITY}
             />
           </View>
         </View>
@@ -1373,6 +1382,7 @@ function AppContent() {
                   </View>
                 ) : <Pressable onPress={() => setConfirmClearCart(true)}><Text style={styles.deleteLink}>Clear bag</Text></Pressable>}
               </View>
+              <Text style={styles.quantityLimitHint}>Maximum 5 of each menu item.</Text>
               {cartItems.map(({ item, quantity }, index) => (
                 <View key={String(item.id)} style={[styles.cartLine, compact && styles.cartLineCompact, index > 0 && styles.borderTop]}>
                   {item.imageUrl ? <Image source={{ uri: item.imageUrl }} style={styles.cartThumb} resizeMode="cover" /> : <View style={styles.cartThumb}><Text style={styles.cartThumbIcon}>✦</Text></View>}
@@ -1385,7 +1395,13 @@ function AppContent() {
                   <View style={styles.quantityStepper}>
                     <Pressable accessibilityLabel="Remove one" onPress={() => changeQuantity(item.id, -1)} style={styles.quantityButton}><Text style={styles.quantityText}>−</Text></Pressable>
                     <Text style={styles.quantityNumber}>{quantity}</Text>
-                    <Pressable accessibilityLabel="Add one" onPress={() => changeQuantity(item.id, 1)} style={styles.quantityButton}><Text style={styles.quantityText}>+</Text></Pressable>
+                    <Pressable
+                      accessibilityLabel="Add one, maximum 5 per item"
+                      accessibilityState={{ disabled: quantity >= MAX_ITEM_QUANTITY }}
+                      disabled={quantity >= MAX_ITEM_QUANTITY}
+                      onPress={() => changeQuantity(item.id, 1)}
+                      style={[styles.quantityButton, quantity >= MAX_ITEM_QUANTITY && styles.disabled]}
+                    ><Text style={styles.quantityText}>+</Text></Pressable>
                   </View>
                   <Text style={styles.lineTotal}>{money(Number(item.price) * quantity)}</Text>
                 </View>
@@ -1949,6 +1965,7 @@ const styles = StyleSheet.create({
   cartItemCopy: { flex: 1, minWidth: 80 },
   cartItemCopyCompact: { minWidth: 130 },
   quantityStepper: { flexDirection: "row", alignItems: "center", gap: 10 },
+  quantityLimitHint: { color: COLORS.muted, fontSize: 11, marginTop: -8, marginBottom: 8 },
   quantityButton: { width: 30, height: 30, alignItems: "center", justifyContent: "center", borderRadius: 9, backgroundColor: "#f2f0e9" },
   quantityText: { color: COLORS.green, fontSize: 18, fontWeight: "700", lineHeight: 20 },
   quantityNumber: { color: COLORS.text, minWidth: 14, textAlign: "center", fontWeight: "700" },
