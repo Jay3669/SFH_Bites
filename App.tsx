@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  BackHandler,
   Image,
+  PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -31,8 +34,17 @@ import {
 import { clearCart, clearToken, readCart, readToken, saveCart, saveToken } from "./src/storage";
 
 type Screen = "home" | "cart" | "account" | "orders" | "order" | "item" | "notifications";
+type FoodTypeFilter = "all" | "veg" | "nonVeg";
+const SCREENS: Screen[] = ["home", "cart", "account", "orders", "order", "item", "notifications"];
 type Cart = Record<string, { item: MenuItem; quantity: number }>;
 type PaymentMethod = "pay_at_restaurant" | "cash_on_delivery" | "upi";
+
+function matchesFoodTypeFilter(foodType: MenuItem["foodType"], filter: FoodTypeFilter) {
+  if (filter === "all") return true;
+  const normalizedFoodType = String(foodType || "").toUpperCase().replace(/[^A-Z]/g, "");
+  if (filter === "veg") return normalizedFoodType === "VEG";
+  return normalizedFoodType === "NONVEG" || normalizedFoodType === "EGG";
+}
 
 const COLORS = {
   green: "#164d37",
@@ -235,7 +247,10 @@ function AppContent() {
   const compact = width < 620;
   const narrow = width < 380;
   const medium = width >= 620 && width < 900;
-  const [screen, setScreen] = useState<Screen>("home");
+  const [screen, setScreenState] = useState<Screen>("home");
+  const screenRef = useRef<Screen>("home");
+  const screenHistoryRef = useRef<Screen[]>(["home"]);
+  const screenHistoryIndexRef = useRef(0);
   const [config, setConfig] = useState<CustomerConfig | null>(null);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [loading, setLoading] = useState(true);
@@ -244,6 +259,7 @@ function AppContent() {
   const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [foodTypeFilter, setFoodTypeFilter] = useState<FoodTypeFilter>("all");
   const [cart, setCart] = useState<Cart>({});
   const [cartReady, setCartReady] = useState(false);
   const [cartStorageError, setCartStorageError] = useState<{ userId?: string } | null>(null);
@@ -293,6 +309,69 @@ function AppContent() {
   const checkoutAttempt = useRef<{ signature: string; key: string } | null>(null);
   const cartSync = useRef<Promise<void>>(Promise.resolve());
   const cartRevision = useRef(0);
+
+  const setScreen = (nextScreen: Screen) => {
+    if (screenRef.current === nextScreen) return;
+    const nextIndex = screenHistoryIndexRef.current + 1;
+    screenHistoryRef.current = screenHistoryRef.current.slice(0, nextIndex);
+    screenHistoryRef.current[nextIndex] = nextScreen;
+    screenHistoryIndexRef.current = nextIndex;
+    screenRef.current = nextScreen;
+    setScreenState(nextScreen);
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      const currentState = window.history.state;
+      const stateObject = currentState && typeof currentState === "object" ? currentState : {};
+      window.history.pushState({ ...stateObject, sfhBitesScreen: nextScreen, sfhBitesIndex: nextIndex }, "", window.location.href);
+    }
+  };
+
+  const goBack = useCallback(() => {
+    const previousIndex = screenHistoryIndexRef.current - 1;
+    if (previousIndex < 0) return false;
+    const previousScreen = screenHistoryRef.current[previousIndex];
+    if (!previousScreen) return false;
+    screenHistoryIndexRef.current = previousIndex;
+    screenRef.current = previousScreen;
+    setScreenState(previousScreen);
+    return true;
+  }, []);
+
+  const backSwipeResponder = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_, gesture) => {
+      const startedAtEdge = gesture.x0 <= 28 || gesture.x0 >= width - 28;
+      const swipedBack = (gesture.x0 <= 28 && gesture.dx > 55) ||
+        (gesture.x0 >= width - 28 && gesture.dx < -55);
+      return Platform.OS !== "web" && startedAtEdge && swipedBack && Math.abs(gesture.dy) < 65;
+    },
+    onPanResponderRelease: () => {
+      goBack();
+    },
+  }), [goBack, width]);
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined") return;
+    const currentState = window.history.state;
+    const stateObject = currentState && typeof currentState === "object" ? currentState : {};
+    window.history.replaceState({ ...stateObject, sfhBitesScreen: "home", sfhBitesIndex: 0 }, "", window.location.href);
+    const handlePopState = (event: PopStateEvent) => {
+      const state = event.state as { sfhBitesScreen?: unknown; sfhBitesIndex?: unknown } | null;
+      if (!state || !SCREENS.some((candidate) => candidate === state.sfhBitesScreen) ||
+          typeof state.sfhBitesIndex !== "number" || state.sfhBitesIndex < 0) return;
+      const nextScreen = state.sfhBitesScreen as Screen;
+      screenHistoryRef.current[state.sfhBitesIndex] = nextScreen;
+      screenHistoryIndexRef.current = state.sfhBitesIndex;
+      screenRef.current = nextScreen;
+      setScreenState(nextScreen);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", goBack);
+    return () => subscription.remove();
+  }, [goBack]);
 
   const reloadMenu = useCallback(async () => {
     const [configResult, menuResult] = await Promise.allSettled([api.config(), api.menu()]);
@@ -483,10 +562,11 @@ function AppContent() {
       category.items
         .filter((item) => item.available)
         .filter((item) => categoryFilter === "all" || String(category.id) === categoryFilter)
+        .filter((item) => matchesFoodTypeFilter(item.foodType, foodTypeFilter))
         .filter((item) => !query || `${item.name} ${item.variantName || ""} ${item.description || ""} ${category.name}`.toLowerCase().includes(query))
         .map((item) => ({ item, category })),
     );
-  }, [categories, categoryFilter, search]);
+  }, [categories, categoryFilter, foodTypeFilter, search]);
 
   const run = async (action: () => Promise<void>) => {
     setError("");
@@ -1083,7 +1163,7 @@ function AppContent() {
           <Text style={styles.eyebrow}>A LITTLE JOY, SERVED FRESH</Text>
           <Text style={[styles.heroTitle, compact && styles.heroTitleCompact]}>Comfort food,{ "\n" }made for sharing.</Text>
           <Text style={styles.heroSubtitle}>Find your favourites and bring something delicious to the table.</Text>
-          <Button label="Explore the menu  ↓" onPress={() => setCategoryFilter("all")} compact />
+          <Button label="Explore the menu  ↓" onPress={() => { setCategoryFilter("all"); setFoodTypeFilter("all"); }} compact />
         </View>
         {!compact ? <View style={[styles.heroArt, medium && styles.heroArtMedium]}>
           <Image source={LOCAL_LOGO} style={styles.heroLogo} resizeMode="contain" />
@@ -1109,6 +1189,27 @@ function AppContent() {
           />
           {search ? <Pressable onPress={() => setSearch("")}><Text style={styles.clearSearch}>Clear</Text></Pressable> : null}
         </View>
+        <Text style={styles.filterHeading}>Food type</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.foodTypeFilterRow}>
+          {([
+            ["all", "All"],
+            ["veg", "Veg"],
+            ["nonVeg", "Non-Veg"],
+          ] as const).map(([filter, label]) => (
+            <Pressable
+              key={filter}
+              accessibilityRole="button"
+              accessibilityLabel={`Show ${filter === "all" ? "all" : label} dishes`}
+              accessibilityState={{ selected: foodTypeFilter === filter }}
+              onPress={() => setFoodTypeFilter(filter)}
+              style={[styles.foodTypeFilterPill, foodTypeFilter === filter && styles.foodTypeFilterPillSelected]}
+            >
+              <Text style={[styles.foodTypeFilterText, foodTypeFilter === filter && styles.foodTypeFilterTextSelected]}>
+                {label}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryRow}>
           <Pressable
             onPress={() => setCategoryFilter("all")}
@@ -1186,7 +1287,7 @@ function AppContent() {
           <View style={styles.emptyCard}>
             <Text style={styles.emptyIcon}>⌕</Text>
             <Text style={styles.emptyTitle}>Nothing on the plate just yet</Text>
-            <Text style={styles.stateText}>Try another search or category.</Text>
+            <Text style={styles.stateText}>Try another search, category, or food type.</Text>
           </View>
         )}
       </View>
@@ -1666,7 +1767,7 @@ function AppContent() {
   }
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={styles.safe} {...backSwipeResponder.panHandlers}>
       <StatusBar style="dark" />
       {renderHeader()}
       <ScrollView style={styles.pageScroll} contentContainerStyle={styles.pageContent} keyboardShouldPersistTaps="handled">
@@ -1682,10 +1783,15 @@ function AppContent() {
         </View>
         {renderFooter()}
       </ScrollView>
-      {screen !== "cart" && screen !== "account" && screen !== "orders" && screen !== "order" && itemCount > 0 ? (
-        <Pressable onPress={() => setScreen("cart")} style={[styles.mobileCartBar, { display: width < 700 ? "flex" : "none" }]}>
-          <Text style={styles.mobileCartLabel}>{itemCount} item{itemCount === 1 ? "" : "s"} in your bag</Text>
-          <Text style={styles.mobileCartTotal}>{money(subtotal)}   ·   View bag ›</Text>
+      {screen !== "cart" && itemCount > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Checkout, ${itemCount} item${itemCount === 1 ? "" : "s"}`}
+          onPress={() => setScreen("cart")}
+          style={styles.cartActionBar}
+        >
+          <Text style={styles.cartActionLabel}>{itemCount} item{itemCount === 1 ? "" : "s"} added</Text>
+          <Text style={styles.cartActionLink}>Checkout ›</Text>
         </Pressable>
       ) : null}
     </SafeAreaView>
@@ -1764,6 +1870,12 @@ const styles = StyleSheet.create({
   searchIcon: { color: COLORS.muted, fontSize: 24, marginRight: 9 },
   searchInput: { flex: 1, color: COLORS.text, fontSize: 14, paddingVertical: 12 },
   clearSearch: { color: COLORS.green, fontWeight: "700", fontSize: 12, padding: 8 },
+  filterHeading: { color: COLORS.muted, fontSize: 11, fontWeight: "800", marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.8 },
+  foodTypeFilterRow: { gap: 9, paddingBottom: 13, paddingRight: 14 },
+  foodTypeFilterPill: { borderRadius: 24, paddingHorizontal: 17, paddingVertical: 9, backgroundColor: "#fff", borderWidth: 1, borderColor: "#ddd9cf" },
+  foodTypeFilterPillSelected: { backgroundColor: "#e9f3e8", borderColor: COLORS.green },
+  foodTypeFilterText: { color: "#67746b", fontSize: 12, fontWeight: "700" },
+  foodTypeFilterTextSelected: { color: COLORS.green },
   categoryRow: { gap: 9, paddingBottom: 22, paddingRight: 14 },
   categoryPill: { borderRadius: 24, paddingHorizontal: 17, paddingVertical: 10, backgroundColor: "#f1eee7", borderWidth: 1, borderColor: "#f1eee7" },
   categoryPillSelected: { backgroundColor: COLORS.green, borderColor: COLORS.green },
@@ -1924,9 +2036,9 @@ const styles = StyleSheet.create({
   footer: { alignItems: "center", paddingVertical: 26, borderTopWidth: 1, borderTopColor: "#eee9df", backgroundColor: "#f7f2e8" },
   footerBrand: { color: COLORS.green, fontSize: 14, fontWeight: "800" },
   footerText: { color: COLORS.muted, fontSize: 11, marginTop: 5 },
-  mobileCartBar: { display: "none", backgroundColor: COLORS.green, paddingHorizontal: 20, paddingVertical: 13, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  mobileCartLabel: { color: "#fff", fontSize: 12, fontWeight: "700" },
-  mobileCartTotal: { color: "#fff", fontSize: 12, fontWeight: "800" },
+  cartActionBar: { width: "94%", maxWidth: 960, minHeight: 58, alignSelf: "center", marginBottom: 10, borderRadius: 17, backgroundColor: "#19a779", paddingHorizontal: 18, paddingVertical: 14, flexDirection: "row", justifyContent: "space-between", alignItems: "center", shadowColor: "#000", shadowOpacity: 0.14, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 4 },
+  cartActionLabel: { color: "#fff", fontSize: 15, fontWeight: "700" },
+  cartActionLink: { color: "#fff", fontSize: 15, fontWeight: "800" },
   alert: { flexDirection: "row", alignItems: "center", borderRadius: 11, paddingHorizontal: 14, paddingVertical: 11, marginTop: 18, marginBottom: 1 },
   alertError: { backgroundColor: "#fbece7", borderColor: "#f4d8cf", borderWidth: 1 },
   alertSuccess: { backgroundColor: "#edf5e9", borderColor: "#d7e8ce", borderWidth: 1 },
