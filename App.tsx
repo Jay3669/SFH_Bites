@@ -6,12 +6,14 @@ import {
   PanResponder,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   useWindowDimensions,
   View,
+  type ViewStyle,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { SvgXml } from "react-native-svg";
@@ -60,9 +62,12 @@ const COLORS = {
   pale: "#f5f1e8",
   red: "#b44232",
 };
+type WebScrollViewStyle = ViewStyle & { overscrollBehaviorY: "contain" };
+const WEB_SCROLL_VIEW_STYLE: WebScrollViewStyle = { overscrollBehaviorY: "contain" };
 const LOCAL_LOGO = require("./assets/sfh-logo.png");
 const SHOW_PASSWORD_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 6C8.76722 6 5.95965 8.31059 4.2048 11.7955C4.17609 11.8526 4.15483 11.8948 4.1369 11.9316C4.12109 11.964 4.11128 11.9853 4.10486 12C4.11128 12.0147 4.12109 12.036 4.1369 12.0684C4.15483 12.1052 4.17609 12.1474 4.2048 12.2045C5.95965 15.6894 8.76722 18 12 18C15.2328 18 18.0404 15.6894 19.7952 12.2045C19.8239 12.1474 19.8452 12.1052 19.8631 12.0684C19.8789 12.036 19.8888 12.0147 19.8952 12C19.8888 11.9853 19.8789 11.964 19.8631 11.9316C19.8452 11.8948 19.8239 11.8526 19.7952 11.7955C18.0404 8.31059 15.2328 6 12 6ZM2.41849 10.896C4.35818 7.04403 7.7198 4 12 4C16.2802 4 19.6419 7.04403 21.5815 10.896C21.5886 10.91 21.5958 10.9242 21.6032 10.9389C21.6945 11.119 21.8124 11.3515 21.8652 11.6381C21.9071 11.8661 21.9071 12.1339 21.8652 12.3619C21.8124 12.6485 21.6945 12.8811 21.6032 13.0611C21.5958 13.0758 21.5886 13.09 21.5815 13.104C19.6419 16.956 16.2802 20 12 20C7.7198 20 4.35818 16.956 2.41849 13.104C2.41148 13.09 2.40424 13.0758 2.39682 13.0611C2.3055 12.881 2.18759 12.6485 2.13485 12.3619C2.09291 12.1339 2.09291 11.8661 2.13485 11.6381C2.18759 11.3515 2.3055 11.119 2.39682 10.9389C2.40424 10.9242 2.41148 10.91 2.41849 10.896ZM12 10C10.8954 10 10 10.8954 10 12C10 13.1046 10.8954 14 12 14C13.1046 14 14 13.1046 14 12C14 10.8954 13.1046 10 12 10ZM8.00002 12C8.00002 9.79086 9.79088 8 12 8C14.2092 8 16 9.79086 16 12C16 14.2091 14.2092 16 12 16C9.79088 16 8.00002 14.2091 8.00002 12Z" fill="#0F1729"/></svg>`;
 const HIDE_PASSWORD_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="M876.8 156.8c0-9.6-3.2-16-9.6-22.4-6.4-6.4-12.8-9.6-22.4-9.6-9.6 0-16 3.2-22.4 9.6L736 220.8c-64-32-137.6-51.2-224-60.8-160 16-288 73.6-377.6 176C44.8 438.4 0 496 0 512s48 73.6 134.4 176c22.4 25.6 44.8 48 73.6 67.2l-86.4 89.6c-6.4 6.4-9.6 12.8-9.6 22.4 0 9.6 3.2 16 9.6 22.4 6.4 6.4 12.8 9.6 22.4 9.6 9.6 0 16-3.2 22.4-9.6l704-710.4c3.2-6.4 6.4-12.8 6.4-22.4Zm-646.4 528c-76.8-70.4-128-128-153.6-172.8 28.8-48 80-105.6 153.6-172.8C304 272 400 230.4 512 224c64 3.2 124.8 19.2 176 44.8l-54.4 54.4C598.4 300.8 560 288 512 288c-64 0-115.2 22.4-160 64s-64 96-64 160c0 48 12.8 89.6 35.2 124.8L256 707.2c-9.6-6.4-19.2-16-25.6-22.4Zm140.8-96c-12.8-22.4-19.2-48-19.2-76.8 0-44.8 16-83.2 48-112 32-28.8 67.2-48 112-48 28.8 0 54.4 6.4 73.6 19.2L371.2 588.8ZM889.599 336c-12.8-16-28.8-28.8-41.6-41.6l-48 48c73.6 67.2 124.8 124.8 150.4 169.6-28.8 48-80 105.6-153.6 172.8-73.6 67.2-172.8 108.8-284.8 115.2-51.2-3.2-99.2-12.8-140.8-28.8l-48 48c57.6 22.4 118.4 38.4 188.8 44.8 160-16 288-73.6 377.6-176C979.199 585.6 1024 528 1024 512s-48.001-73.6-134.401-176Z" fill="#000000"/><path d="M511.998 672c-12.8 0-25.6-3.2-38.4-6.4l-51.2 51.2c28.8 12.8 57.6 19.2 89.6 19.2 64 0 115.2-22.4 160-64 41.6-41.6 64-96 64-160 0-32-6.4-64-19.2-89.6l-51.2 51.2c3.2 12.8 6.4 25.6 6.4 38.4 0 44.8-16 83.2-48 112-32 28.8-67.2 48-112 48Z" fill="#000000"/></svg>`;
+const BELL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-5.5-1.7-2V9a5.3 5.3 0 0 0-4.3-5.2V3a1 1 0 1 0-2 0v.8A5.3 5.3 0 0 0 6.7 9v5.5l-1.7 2A1.25 1.25 0 0 0 6 18.5h12a1.25 1.25 0 0 0 .97-2Z" fill="currentColor"/></svg>`;
 
 const money = (value?: number | string) =>
   `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -87,6 +92,17 @@ const orderId = (order: CustomerOrder) => String(order.id);
 const orderTotal = (order: CustomerOrder) => Number(order.totalAmount || 0);
 const orderStatus = (order: CustomerOrder) => order.orderStatus;
 const orderDate = (order: CustomerOrder) => formatDateTime(order.createdAt);
+const normalizedOrderStatus = (order: CustomerOrder) => String(orderStatus(order) || "PENDING").toUpperCase();
+const orderMatchesFilter = (
+  order: CustomerOrder,
+  filter: "all" | "active" | "completed" | "cancelled",
+) => {
+  const status = normalizedOrderStatus(order);
+  if (filter === "completed") return status === "COMPLETED";
+  if (filter === "cancelled") return status === "CANCELLED";
+  if (filter === "active") return status !== "COMPLETED" && status !== "CANCELLED";
+  return true;
+};
 const titleCase = (value?: string) =>
   (value || "pending").replace(/[_-]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 const errorText = (error: unknown) =>
@@ -275,6 +291,8 @@ function AppContent() {
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [webPullDistance, setWebPullDistance] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
@@ -288,6 +306,8 @@ function AppContent() {
   const [user, setUser] = useState<CustomerUser | null>(null);
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [orderSearch, setOrderSearch] = useState("");
+  const [orderFilter, setOrderFilter] = useState<"all" | "active" | "completed" | "cancelled">("all");
   const [notifications, setNotifications] = useState<CustomerNotification[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [selectedOrder, setSelectedOrder] = useState<CustomerOrder | null>(null);
@@ -329,6 +349,11 @@ function AppContent() {
   const checkoutAttempt = useRef<{ signature: string; key: string } | null>(null);
   const cartSync = useRef<Promise<void>>(Promise.resolve());
   const cartRevision = useRef(0);
+  const refreshInProgress = useRef(false);
+  const scrollOffset = useRef(0);
+  const webPullStartY = useRef<number | null>(null);
+  const webPullStartX = useRef<number | null>(null);
+  const webPullDistanceRef = useRef(0);
 
   const setScreen = (nextScreen: Screen) => {
     if (screenRef.current === nextScreen) return;
@@ -393,14 +418,16 @@ function AppContent() {
     return () => subscription.remove();
   }, [goBack]);
 
-  const reloadMenu = useCallback(async () => {
+  const reloadMenu = useCallback(async (applyCheckoutDefaults = true) => {
     const [configResult, menuResult] = await Promise.allSettled([api.config(), api.menu()]);
     if (configResult.status === "fulfilled") {
       setConfig(configResult.value);
-      const deliveryOnly = configResult.value.deliveryEnabled && !configResult.value.pickupEnabled;
-      const nextFulfillment = deliveryOnly ? "delivery" : "pickup";
-      setFulfillment(nextFulfillment);
-      setPayment(defaultPaymentMethod(configResult.value, nextFulfillment));
+      if (applyCheckoutDefaults) {
+        const deliveryOnly = configResult.value.deliveryEnabled && !configResult.value.pickupEnabled;
+        const nextFulfillment = deliveryOnly ? "delivery" : "pickup";
+        setFulfillment(nextFulfillment);
+        setPayment(defaultPaymentMethod(configResult.value, nextFulfillment));
+      }
     } else setError(errorText(configResult.reason));
     if (menuResult.status === "fulfilled") {
       const nextCategories = menuResult.value.categories || [];
@@ -957,6 +984,38 @@ function AppContent() {
     setOrders((current) => current.map((item) => (orderId(item) === String(id) ? result.order : item)));
   };
 
+  const refreshCurrentData = useCallback(async () => {
+    if (refreshInProgress.current) return;
+    refreshInProgress.current = true;
+    setRefreshing(true);
+    setError("");
+    try {
+      const tasks: Promise<unknown>[] = [reloadMenu(false)];
+      if (user) {
+        tasks.push(loadOrders(), loadNotifications());
+        if (screen === "account") tasks.push(loadAddresses());
+      }
+      if (screen === "order" && selectedOrder) {
+        tasks.push(refreshOrder(selectedOrder.id));
+      }
+      const results = await Promise.allSettled(tasks);
+      const failedTask = results.find((result) => result.status === "rejected");
+      if (failedTask?.status === "rejected") setError(errorText(failedTask.reason));
+    } finally {
+      refreshInProgress.current = false;
+      setRefreshing(false);
+    }
+  }, [reloadMenu, user, screen, selectedOrder?.id, loadOrders, loadNotifications, loadAddresses]);
+
+  const finishWebPull = (allowRefresh = true) => {
+    const shouldRefresh = allowRefresh && webPullDistanceRef.current >= 64;
+    webPullStartY.current = null;
+    webPullStartX.current = null;
+    webPullDistanceRef.current = 0;
+    setWebPullDistance(0);
+    if (shouldRefresh) void refreshCurrentData();
+  };
+
   const cancelOrder = (order: CustomerOrder) =>
     run(async () => {
       await api.cancelOrder(order.id);
@@ -1127,16 +1186,28 @@ function AppContent() {
           {[
             ["home", "Menu"],
             ["orders", "My orders"],
-            ["notifications", unreadNotifications ? `Updates · ${unreadNotifications}` : "Updates"],
+            ["notifications", "Notifications"],
             ["account", user ? "My account" : "Sign in"],
           ].map(([id, label]) => (
             <Pressable
               key={id}
               accessibilityRole="button"
+              accessibilityLabel={id === "notifications" ? `Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ""}` : undefined}
               onPress={() => navigateSection(id)}
-              style={[styles.navLink, screen === id && styles.navLinkActive]}
+              style={[styles.navLink, id === "notifications" && styles.notificationNavLink, screen === id && styles.navLinkActive]}
             >
-              <Text style={[styles.navText, screen === id && styles.navTextActive]}>{label}</Text>
+              {id === "notifications" ? (
+                <View style={styles.notificationIconWrap}>
+                  <SvgXml xml={BELL_SVG} width={18} height={18} color={screen === id ? COLORS.green : COLORS.muted} />
+                  {unreadNotifications ? (
+                    <Text style={styles.notificationBadge}>
+                      {unreadNotifications > 99 ? "99+" : unreadNotifications}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : (
+                <Text style={[styles.navText, screen === id && styles.navTextActive]}>{label}</Text>
+              )}
             </Pressable>
           ))}
           <Pressable
@@ -1155,16 +1226,28 @@ function AppContent() {
           {[
             ["home", "Menu"],
             ["orders", "Orders"],
-            ["notifications", unreadNotifications ? `Updates · ${unreadNotifications}` : "Updates"],
+            ["notifications", "Notifications"],
             ["account", user ? "Account" : "Sign in"],
           ].map(([id, label]) => (
             <Pressable
               key={id}
               accessibilityRole="button"
+              accessibilityLabel={id === "notifications" ? `Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ""}` : undefined}
               onPress={() => navigateSection(id)}
-              style={[styles.mobileNavLink, narrow && styles.mobileNavLinkNarrow, screen === id && styles.navLinkActive]}
+              style={[styles.mobileNavLink, narrow && styles.mobileNavLinkNarrow, id === "notifications" && styles.mobileNotificationNavLink, screen === id && styles.navLinkActive]}
             >
-              <Text numberOfLines={1} style={[styles.navText, styles.mobileNavText, narrow && styles.mobileNavTextNarrow, screen === id && styles.navTextActive]}>{label}</Text>
+              {id === "notifications" ? (
+                <View style={styles.mobileNotificationIconWrap}>
+                  <SvgXml xml={BELL_SVG} width={20} height={20} color={screen === id ? COLORS.green : COLORS.muted} />
+                  {unreadNotifications ? (
+                    <Text style={[styles.notificationBadge, styles.mobileNotificationBadge]}>
+                      {unreadNotifications > 99 ? "99+" : unreadNotifications}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : (
+                <Text numberOfLines={1} style={[styles.navText, styles.mobileNavText, narrow && styles.mobileNavTextNarrow, screen === id && styles.navTextActive]}>{label}</Text>
+              )}
             </Pressable>
           ))}
         </View>
@@ -1617,8 +1700,8 @@ function AppContent() {
   );
 
   const renderOrders = () => (
-    <View style={styles.contentPanel}>
-      <SectionTitle title="Your orders" subtitle="Every good meal has a story. Here's yours." />
+    <View style={[styles.contentPanel, styles.ordersContent]}>
+      <SectionTitle title="Your Orders" subtitle="Every good meal has a story. Here's yours." />
       {!user ? (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyTitle}>Sign in to view your orders and track your deliveries.</Text>
@@ -1630,30 +1713,130 @@ function AppContent() {
       ) : busy && !orders.length ? (
         <View style={styles.stateBox}><ActivityIndicator color={COLORS.green} /><Text style={styles.stateText}>Loading your orders…</Text></View>
       ) : orders.length ? (
-        <View style={styles.orderList}>
-          {orders.map((order) => (
-            <Pressable key={orderId(order)} onPress={() => {
-              setSelectedOrder(order);
-              setCancelConfirmationOpen(false);
-              setScreen("order");
-              void run(async () => { await refreshOrder(order.id); });
-            }} style={styles.orderCard}>
-              <View style={styles.orderCardIcon}><Text style={styles.orderIconText}>✦</Text></View>
-              <View style={styles.orderCardBody}>
-                <View style={styles.subheadingRow}>
-                  <Text style={styles.orderName}>Order #{order.orderNumber || orderId(order)}</Text>
-                  <Text style={styles.orderPrice}>{money(orderTotal(order))}</Text>
-                </View>
-                <Text style={styles.orderMeta}>{orderDate(order)}{order.fulfillmentType ? `  ·  ${titleCase(order.fulfillmentType)}` : ""}</Text>
-                <View style={styles.statusLine}>
-                  <StatusPill label={titleCase(orderStatus(order))} />
-                  {order.paymentStatus ? <Text style={styles.paymentStatus}>Payment {titleCase(order.paymentStatus)}</Text> : null}
-                </View>
-              </View>
-              <Text style={styles.chevron}>›</Text>
-            </Pressable>
-          ))}
-        </View>
+        <>
+          <View style={styles.ordersToolbar}>
+            <View style={[styles.orderFilterTabs, narrow && styles.orderFilterTabsNarrow]}>
+              {([
+                ["all", "All Orders"],
+                ["active", "Active & Pending"],
+                ["completed", "Completed"],
+                ["cancelled", "Cancelled"],
+              ] as const).map(([value, label]) => (
+                <Pressable
+                  key={value}
+                  accessibilityRole="button"
+                  onPress={() => setOrderFilter(value)}
+                  style={[styles.orderFilterTab, orderFilter === value && styles.orderFilterTabActive]}
+                >
+                  <Text numberOfLines={1} style={[styles.orderFilterText, orderFilter === value && styles.orderFilterTextActive]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={[styles.orderSearchWrap, narrow && styles.orderSearchWrapNarrow]}>
+              <Text style={styles.orderSearchIcon}>⌕</Text>
+              <TextInput
+                value={orderSearch}
+                onChangeText={setOrderSearch}
+                placeholder="Search order ID, item name..."
+                placeholderTextColor="#a5aaa5"
+                style={styles.orderSearchInput}
+              />
+            </View>
+          </View>
+          <View style={styles.orderList}>
+            {orders
+              .filter((order) => orderMatchesFilter(order, orderFilter))
+              .filter((order) => {
+                if (!orderSearch.trim()) return true;
+                const query = orderSearch.trim().toLowerCase();
+                const haystack = [
+                  orderId(order),
+                  order.orderNumber,
+                  ...(order.items || []).map((line) => line.name),
+                ].filter(Boolean).join(" ");
+                return haystack.toLowerCase().includes(query);
+              })
+              .map((order) => {
+                const status = normalizedOrderStatus(order);
+                const isActive = status !== "COMPLETED" && status !== "CANCELLED";
+                const catalog = menuItemsById(categories);
+                const thumbnails = (order.items || []).slice(0, 4).map((line) => {
+                  const item = line.menuItemId == null ? undefined : catalog.get(String(line.menuItemId));
+                  return item?.imageUrl || null;
+                }).filter((value): value is string => Boolean(value));
+                return (
+                  <View key={orderId(order)} style={styles.orderCard}>
+                    <View style={styles.orderCardTop}>
+                      <View style={[styles.orderCardIcon, status === "COMPLETED" && styles.orderCardIconComplete]}>
+                        <Text style={[styles.orderIconText, status === "COMPLETED" && styles.orderIconTextComplete]}>✦</Text>
+                      </View>
+                      <View style={styles.orderCardHeaderCopy}>
+                        <View style={styles.orderTitleRow}>
+                          <Text style={styles.orderName} numberOfLines={1}>Order #{order.orderNumber || orderId(order)}</Text>
+                          <StatusPill label={titleCase(status)} status={status} />
+                        </View>
+                        <Text style={styles.orderMeta}>
+                          {orderDate(order)}{order.fulfillmentType ? ` · ${titleCase(order.fulfillmentType)}` : ""}
+                        </Text>
+                      </View>
+                    </View>
+                    {thumbnails.length ? (
+                      <View style={styles.orderThumbnails}>
+                        {thumbnails.map((uri, index) => (
+                          <Image key={`${uri}-${index}`} source={{ uri }} style={styles.orderThumbnail} resizeMode="cover" />
+                        ))}
+                        {(order.items || []).length > thumbnails.length ? (
+                          <View style={[styles.orderThumbnail, styles.orderThumbnailMore]}>
+                            <Text style={styles.orderThumbnailMoreText}>+{(order.items || []).length - thumbnails.length}</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : (
+                      <View style={styles.orderItemCount}>
+                        <Text style={styles.orderItemCountText}>{(order.items || []).reduce((sum, line) => sum + Number(line.quantity || 0), 0)} items · {titleCase(order.fulfillmentType || "pickup")}</Text>
+                      </View>
+                    )}
+                    <View style={styles.orderCardBottom}>
+                      <Text style={styles.orderPrice}>{money(orderTotal(order))}</Text>
+                      <View style={styles.orderCardActions}>
+                        {isActive ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={() => {
+                              setSelectedOrder(order);
+                              setCancelConfirmationOpen(false);
+                              setScreen("order");
+                              void run(async () => { await refreshOrder(order.id); });
+                            }}
+                            style={styles.orderActionSecondary}
+                          >
+                            <Text style={styles.orderActionSecondaryText}>Track Order</Text>
+                          </Pressable>
+                        ) : status === "COMPLETED" ? (
+                          <Pressable accessibilityRole="button" onPress={() => reorderOrder(order)} style={styles.orderActionSecondary}>
+                            <Text style={styles.orderActionSecondaryText}>Reorder</Text>
+                          </Pressable>
+                        ) : null}
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            setSelectedOrder(order);
+                            setCancelConfirmationOpen(false);
+                            setScreen("order");
+                            void run(async () => { await refreshOrder(order.id); });
+                          }}
+                          style={styles.orderActionPrimary}
+                        >
+                          <Text style={styles.orderActionPrimaryText}>View Details</Text>
+                          <Text style={styles.orderActionArrow}>›</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+          </View>
+        </>
       ) : (
         <View style={styles.emptyCard}><Text style={styles.emptyIcon}>✦</Text><Text style={styles.emptyTitle}>No orders just yet</Text><Text style={styles.stateText}>When you place an order, you'll find it right here.</Text><Button label="Explore menu" onPress={() => setScreen("home")} /></View>
       )}
@@ -1703,58 +1886,129 @@ function AppContent() {
     const canSubmitProof =
       currentOrderStatus !== "CANCELLED" &&
       ["PENDING", "FAILED"].includes(currentPaymentStatus);
+    const statusIndex =
+      currentOrderStatus === "COMPLETED" ? 3 :
+      currentOrderStatus === "PREPARING" ? 2 :
+      currentOrderStatus === "CONFIRMED" || currentOrderStatus === "ACCEPTED" ? 1 : 0;
+    const catalog = menuItemsById(categories);
     return (
       <View style={styles.contentPanel}>
-        <Pressable onPress={() => { setScreen("orders"); setError(""); }} style={styles.backLink}><Text style={styles.backLinkText}>‹  Back to orders</Text></Pressable>
-        <View style={styles.detailHeader}>
-          <View><Text style={styles.orderEyebrow}>ORDER DETAILS</Text><Text style={styles.detailTitle}>#{order.orderNumber || orderId(order)}</Text><Text style={styles.orderMeta}>{orderDate(order)}</Text></View>
-          <StatusPill label={titleCase(orderStatus(order))} />
+        <View style={styles.orderBreadcrumb}>
+          <Pressable onPress={() => { setScreen("orders"); setError(""); }}>
+            <Text style={styles.orderBreadcrumbLink}>My Orders</Text>
+          </Pressable>
+          <Text style={styles.orderBreadcrumbSep}>/</Text>
+          <Text style={styles.orderBreadcrumbCurrent} numberOfLines={1}>Order #{order.orderNumber || orderId(order)}</Text>
         </View>
-        <View style={[styles.checkoutColumns, wide && styles.checkoutColumnsWide]}>
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Order receipt</Text>
+        <View style={styles.detailHeader}>
+          <View style={styles.detailHeaderCopy}>
+            <Text style={styles.detailTitle}>Order Details</Text>
+            <View style={styles.detailDateRow}>
+              <Text style={styles.detailDate}>{orderDate(order)}</Text>
+              <StatusPill label={titleCase(orderStatus(order))} status={currentOrderStatus} />
+            </View>
+          </View>
+          <View style={styles.detailMeta}>
+            <Text style={styles.detailMetaIcon}>{order.fulfillmentType === "delivery" ? "⌖" : "◷"}</Text>
+            <View>
+              <Text style={styles.detailMetaTitle}>{titleCase(order.fulfillmentType || "pickup")}</Text>
+              {order.fulfillmentType === "delivery" ? (
+                <Text style={styles.detailMetaText}>Delivered to your saved address</Text>
+              ) : (
+                <Text style={styles.detailMetaText}>Central Kitchen, 2nd Main Road</Text>
+              )}
+            </View>
+          </View>
+        </View>
+
+        {currentOrderStatus !== "CANCELLED" ? (
+          <View style={styles.orderProgressCard}>
+            {[
+              ["Order Placed", "We received your order"],
+              ["Payment", currentPaymentStatus === "PAID" ? "Payment confirmed" : "Payment pending"],
+              ["Preparing", "Kitchen is preparing"],
+              ["Ready for " + titleCase(order.fulfillmentType || "pickup"), "Almost there"],
+            ].map(([label, detail], index) => {
+              const complete = index < statusIndex || (index === 0);
+              const active = index === statusIndex;
+              return (
+                <View key={label} style={styles.orderProgressStep}>
+                  {index > 0 ? <View style={[styles.orderProgressLine, index <= statusIndex && styles.orderProgressLineComplete]} /> : null}
+                  <View style={[styles.orderProgressDot, complete && styles.orderProgressDotComplete, active && styles.orderProgressDotActive]}>
+                    <Text style={[styles.orderProgressCheck, (complete || active) && styles.orderProgressCheckActive]}>
+                      {complete ? "✓" : index + 1}
+                    </Text>
+                  </View>
+                  <Text numberOfLines={1} style={styles.orderProgressLabel}>{label}</Text>
+                  <Text numberOfLines={1} style={styles.orderProgressDetail}>{detail}</Text>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+
+        <View style={[styles.orderDetailLayout, wide && styles.orderDetailLayoutWide]}>
+          <View style={[styles.detailItemsCard, wide && styles.detailItemsCardWide]}>
             {(order.items || []).map((line, index) => (
-              <View key={`${line.menuItemId || line.name || index}`} style={styles.orderLine}>
-                <View style={styles.orderLineCopy}><Text style={styles.productName}>{line.name || "Menu item"}</Text><Text style={styles.productDescription}>Quantity · {line.quantity}</Text></View>
+              (() => {
+                const item = line.menuItemId == null ? undefined : catalog.get(String(line.menuItemId));
+                return (
+              <View key={`${line.menuItemId || line.name || index}`} style={[styles.orderLine, index > 0 && styles.borderTop]}>
+                {item?.imageUrl ? (
+                  <Image source={{ uri: item.imageUrl }} style={styles.detailItemImage} resizeMode="cover" />
+                ) : (
+                  <View style={styles.detailItemPlaceholder}><Text style={styles.detailItemPlaceholderText}>✦</Text></View>
+                )}
+                <View style={styles.orderLineCopy}>
+                  <Text style={styles.detailItemName}>{line.name || "Menu item"}</Text>
+                  {item?.variantName ? <Text style={styles.detailItemVariant}>Option · {item.variantName}</Text> : null}
+                </View>
+                <Text style={styles.detailItemQuantity}>× {line.quantity}</Text>
                 {line.subtotal !== undefined || line.price !== undefined ? (
-                  <Text style={styles.lineTotal}>
+                  <Text style={[styles.lineTotal, styles.detailItemPrice]}>
                     {money(line.subtotal !== undefined ? Number(line.subtotal) : Number(line.price) * line.quantity)}
                   </Text>
                 ) : null}
               </View>
+                );
+              })()
             ))}
             {!order.items?.length ? <Text style={styles.stateText}>Order item details are not available.</Text> : null}
-            {order.subtotal !== undefined ? <SummaryLine label="Subtotal" value={money(order.subtotal)} /> : null}
-            {Number(order.discountAmount || 0) > 0 ? <SummaryLine label="Discount" value={`−${money(order.discountAmount)}`} /> : null}
-            {order.taxAmount !== undefined ? <SummaryLine label="Tax" value={money(order.taxAmount)} /> : null}
-            {Number(order.deliveryCharge || 0) > 0 ? <SummaryLine label="Delivery" value={money(order.deliveryCharge)} /> : null}
-            <View style={[styles.summaryRow, styles.summaryTotal]}><Text style={styles.totalLabel}>Order total</Text><Text style={styles.totalValue}>{money(orderTotal(order))}</Text></View>
-            {order.fulfillmentType === "delivery" && order.deliveryAddress ? (
-              <View style={styles.receiptAddress}>
-                <Text style={styles.fieldLabel}>Delivery address</Text>
-                <Text style={styles.addressText}>
-                  {[
-                    order.deliveryAddress.address_line_1,
-                    order.deliveryAddress.address_line_2,
-                    order.deliveryAddress.city,
-                    order.deliveryAddress.state,
-                    order.deliveryAddress.postal_code,
-                  ].filter(Boolean).join(", ")}
-                </Text>
-                {typeof order.deliveryAddress.delivery_instructions === "string" && order.deliveryAddress.delivery_instructions ? (
-                  <Text style={styles.addressText}>Instructions: {order.deliveryAddress.delivery_instructions}</Text>
-                ) : null}
-              </View>
-            ) : null}
+            <View style={styles.detailTotals}>
+              {order.subtotal !== undefined ? <SummaryLine label="Item total" value={money(order.subtotal)} /> : null}
+              {order.taxAmount !== undefined ? <SummaryLine label="Taxes & Packaging" value={money(order.taxAmount)} /> : null}
+              {Number(order.deliveryCharge || 0) > 0 ? <SummaryLine label="Pickup / Delivery Handling" value={money(order.deliveryCharge)} /> : null}
+              {Number(order.discountAmount || 0) > 0 ? <SummaryLine label="Discount" value={`−${money(order.discountAmount)}`} /> : null}
+              <View style={[styles.summaryRow, styles.summaryTotal]}><Text style={styles.totalLabel}>Grand Total</Text><Text style={styles.totalValue}>{money(orderTotal(order))}</Text></View>
+            </View>
           </View>
-          <View style={[styles.summaryCard, wide && styles.summaryCardWide]}>
-            <Text style={styles.cardTitle}>Order status</Text>
-            <Text style={styles.statusDescription}>Status: {titleCase(orderStatus(order))}</Text>
-            <Text style={styles.statusDescription}>Payment: {titleCase(order.paymentStatus || "pending")}</Text>
-            <Text style={styles.statusDescription}>Method: {order.paymentMethod ? titleCase(order.paymentMethod) : "—"}</Text>
-            {order.fulfillmentType ? <Text style={styles.statusDescription}>{titleCase(order.fulfillmentType)} order</Text> : null}
+
+          <View style={[styles.detailSideColumn, wide && styles.detailSideColumnWide]}>
+            <View style={styles.detailInfoCard}>
+              <View style={styles.detailInfoHeader}>
+                <View style={styles.detailInfoIcon}><Text style={styles.detailInfoIconText}>⌖</Text></View>
+                <Text style={styles.detailInfoTitle}>{order.fulfillmentType === "delivery" ? "Delivery Location" : "Pickup Location"}</Text>
+                {order.fulfillmentType === "delivery" ? <Text style={styles.detailInfoLink}>Directions</Text> : null}
+              </View>
+              {order.fulfillmentType === "delivery" && order.deliveryAddress ? (
+                <Text style={styles.detailInfoText}>
+                  {[order.deliveryAddress.address_line_1, order.deliveryAddress.address_line_2, order.deliveryAddress.city, order.deliveryAddress.state, order.deliveryAddress.postal_code].filter(Boolean).join(", ")}
+                </Text>
+              ) : (
+                <Text style={styles.detailInfoText}>Surya Food Hub – Central Kitchen, 2nd Main Road</Text>
+              )}
+            </View>
+
+            <View style={styles.detailInfoCard}>
+              <View style={styles.detailInfoHeader}>
+                <View style={styles.detailInfoIcon}><Text style={styles.detailInfoIconText}>▣</Text></View>
+                <Text style={styles.detailInfoTitle}>Payment Details</Text>
+              </View>
+              <Text style={styles.detailInfoText}>
+                {order.paymentMethod ? titleCase(order.paymentMethod) : "Payment"} · {titleCase(order.paymentStatus || "pending")}
+              </Text>
             {String(order.paymentMethod).toLowerCase() === "upi" ? (
-              <View style={styles.upiNote}>
+              <View style={[styles.upiNote, styles.detailUpiNote]}>
                 {currentPaymentStatus === "PAID" ? (
                   <Text style={styles.upiTitle}>UPI payment confirmed</Text>
                 ) : currentPaymentStatus === "PENDING_VERIFICATION" ? (
@@ -1776,6 +2030,8 @@ function AppContent() {
                 )}
               </View>
             ) : null}
+            </View>
+
             {canCancel(order) ? (
               cancelConfirmationOpen ? (
                 <View style={styles.cancelConfirmation}>
@@ -1790,9 +2046,19 @@ function AppContent() {
                 </View>
               ) : <Button label="Cancel order" kind="danger" onPress={() => setCancelConfirmationOpen(true)} disabled={busy} />
             ) : null}
-            <Button label="Reorder these items" kind="secondary" onPress={() => reorderOrder(order)} />
-            <Button label={busy ? "Refreshing…" : "Refresh status"} kind="quiet" onPress={() => run(async () => { await refreshOrder(order.id); await loadOrders(); })} disabled={busy} />
           </View>
+        </View>
+
+        <View style={[styles.detailActionBar, narrow && styles.detailActionBarNarrow]}>
+          <Pressable accessibilityRole="button" onPress={() => reorderOrder(order)} style={[styles.detailActionButton, styles.detailActionSecondary]}>
+            <Text style={styles.detailActionText}>⇄ Reorder Items</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={() => run(async () => { await refreshOrder(order.id); await loadOrders(); })} style={[styles.detailActionButton, styles.detailActionSecondary]}>
+            <Text style={styles.detailActionText}>{busy ? "Refreshing…" : "⟳ Refresh Status"}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" onPress={() => setScreen("notifications")} style={[styles.detailActionButton, styles.detailActionSecondary]}>
+            <Text style={styles.detailActionText}>♫ Contact Support</Text>
+          </Pressable>
         </View>
       </View>
     );
@@ -1806,7 +2072,50 @@ function AppContent() {
     <SafeAreaView style={styles.safe} {...backSwipeResponder.panHandlers}>
       <StatusBar style="dark" />
       {renderHeader()}
-      <ScrollView style={styles.pageScroll} contentContainerStyle={styles.pageContent} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        style={[styles.pageScroll, Platform.OS === "web" ? WEB_SCROLL_VIEW_STYLE : null]}
+        contentContainerStyle={styles.pageContent}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={Platform.OS === "web" ? undefined : (
+          <RefreshControl refreshing={refreshing} onRefresh={() => void refreshCurrentData()} tintColor={COLORS.green} colors={[COLORS.green]} />
+        )}
+        scrollEventThrottle={16}
+        onScroll={(event) => {
+          scrollOffset.current = event.nativeEvent.contentOffset.y;
+        }}
+        onTouchStart={Platform.OS === "web" ? (event) => {
+          if (refreshInProgress.current || scrollOffset.current > 0) return;
+          const touch = event.nativeEvent.touches[0];
+          if (touch) {
+            webPullStartY.current = touch.pageY;
+            webPullStartX.current = touch.pageX;
+          }
+        } : undefined}
+        onTouchMove={Platform.OS === "web" ? (event) => {
+          if (webPullStartY.current === null || webPullStartX.current === null || refreshInProgress.current) return;
+          const touch = event.nativeEvent.touches[0];
+          if (!touch) return;
+          const distance = touch.pageY - webPullStartY.current;
+          const horizontalDistance = touch.pageX - webPullStartX.current;
+          if (distance <= 0 || Math.abs(horizontalDistance) > distance) {
+            webPullDistanceRef.current = 0;
+            setWebPullDistance(0);
+            return;
+          }
+          webPullDistanceRef.current = Math.min(distance, 80);
+          setWebPullDistance(webPullDistanceRef.current);
+        } : undefined}
+        onTouchEnd={Platform.OS === "web" ? () => finishWebPull() : undefined}
+        onTouchCancel={Platform.OS === "web" ? () => finishWebPull(false) : undefined}
+      >
+        {Platform.OS === "web" && (refreshing || webPullDistance > 12) ? (
+          <View style={styles.webRefreshIndicator} pointerEvents="none">
+            {refreshing ? <ActivityIndicator size="small" color={COLORS.green} /> : null}
+            <Text style={styles.webRefreshLabel}>
+              {refreshing ? "Refreshing…" : webPullDistance >= 64 ? "Release to refresh" : "Pull to refresh"}
+            </Text>
+          </View>
+        ) : null}
         <View style={[styles.appShell, wide && styles.appShellWide, compact && styles.appShellCompact, narrow && styles.appShellNarrow]}>
           {renderErrors()}
           {screen === "home" ? renderMenu() : null}
@@ -1847,8 +2156,14 @@ function SummaryLine({ label, value }: { label: string; value: string }) {
   return <View style={styles.summaryRow}><Text style={styles.summaryLabel}>{label}</Text><Text style={styles.summaryValue}>{value}</Text></View>;
 }
 
-function StatusPill({ label }: { label: string }) {
-  return <View style={styles.statusPill}><Text style={styles.statusPillText}>{label}</Text></View>;
+function StatusPill({ label, status }: { label: string; status?: string }) {
+  const normalized = String(status || "").toUpperCase();
+  const tone =
+    normalized === "COMPLETED" ? styles.statusPillComplete :
+    normalized === "CANCELLED" ? styles.statusPillCancelled :
+    normalized.includes("PENDING") || normalized === "NEW" ? styles.statusPillPending :
+    styles.statusPill;
+  return <View style={[styles.statusPill, tone]}><Text style={styles.statusPillText}>{label}</Text></View>;
 }
 
 const styles = StyleSheet.create({
@@ -1870,6 +2185,12 @@ const styles = StyleSheet.create({
   mobileNavText: { fontSize: 12 },
   mobileNavTextNarrow: { fontSize: 10 },
   navLink: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 20 },
+  notificationNavLink: { width: 42, height: 42, paddingHorizontal: 0, alignItems: "center", justifyContent: "center" },
+  notificationIconWrap: { width: 28, height: 28, alignItems: "center", justifyContent: "center", position: "relative" },
+  notificationBadge: { position: "absolute", top: -7, right: -10, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, overflow: "hidden", backgroundColor: "#c84a3a", color: "#fff", textAlign: "center", fontWeight: "800", fontSize: 9, lineHeight: 18, borderWidth: 2, borderColor: COLORS.paper },
+  mobileNotificationNavLink: { justifyContent: "center" },
+  mobileNotificationIconWrap: { width: 30, height: 30, alignItems: "center", justifyContent: "center", position: "relative" },
+  mobileNotificationBadge: { top: -5, right: -8 },
   navLinkActive: { backgroundColor: "#edf4ee" },
   navText: { color: COLORS.muted, fontSize: 13, fontWeight: "600" },
   navTextActive: { color: COLORS.green, fontWeight: "700" },
@@ -1878,6 +2199,8 @@ const styles = StyleSheet.create({
   cartCount: { position: "absolute", top: 0, right: 0, minWidth: 17, height: 17, paddingHorizontal: 4, borderRadius: 9, overflow: "hidden", backgroundColor: COLORS.green, color: "#fff", textAlign: "center", fontWeight: "800", fontSize: 10, lineHeight: 17 },
   pageScroll: { flex: 1 },
   pageContent: { flexGrow: 1 },
+  webRefreshIndicator: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  webRefreshLabel: { color: COLORS.muted, fontSize: 12, fontWeight: "600" },
   appShell: { width: "100%", maxWidth: 1240, alignSelf: "center", paddingHorizontal: 24, paddingBottom: 44 },
   appShellWide: { paddingHorizontal: 34 },
   appShellCompact: { paddingHorizontal: 18 },
@@ -2045,32 +2368,114 @@ const styles = StyleSheet.create({
   addressActions: { flexDirection: "row", gap: 4, flexWrap: "wrap", justifyContent: "flex-end" },
   deleteLink: { color: COLORS.red, fontSize: 12, fontWeight: "700", padding: 5 },
   orderList: { gap: 12 },
+  ordersContent: { paddingTop: 28 },
+  ordersToolbar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14, flexWrap: "wrap" },
+  orderFilterTabs: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 4, backgroundColor: "#f1f0eb", borderRadius: 12, padding: 4 },
+  orderFilterTabsNarrow: { width: "100%" },
+  orderFilterTab: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
+  orderFilterTabActive: { backgroundColor: "#fff", shadowColor: "#000", shadowOpacity: 0.05, shadowRadius: 3, elevation: 1 },
+  orderFilterText: { color: COLORS.muted, fontSize: 11, fontWeight: "700" },
+  orderFilterTextActive: { color: COLORS.text },
+  orderSearchWrap: { flexDirection: "row", alignItems: "center", width: 230, height: 38, borderWidth: 1, borderColor: COLORS.line, borderRadius: 9, backgroundColor: "#fff", paddingHorizontal: 10 },
+  orderSearchWrapNarrow: { width: "100%" },
+  orderSearchIcon: { color: COLORS.muted, fontSize: 16, marginRight: 7 },
+  orderSearchInput: { flex: 1, height: 36, color: COLORS.text, fontSize: 11 },
   notificationList: { gap: 10 },
   notificationCard: { backgroundColor: COLORS.paper, borderColor: COLORS.line, borderWidth: 1, borderRadius: 14, padding: 16 },
   notificationUnread: { borderColor: "#b6cdb4", backgroundColor: "#f8fbf6" },
   notificationHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   notificationDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: COLORS.orange },
-  orderCard: { flexDirection: "row", alignItems: "center", gap: 14, backgroundColor: COLORS.paper, borderColor: COLORS.line, borderWidth: 1, borderRadius: 15, padding: 16 },
+  orderCard: { backgroundColor: COLORS.paper, borderColor: COLORS.line, borderWidth: 1, borderRadius: 15, padding: 16, marginBottom: 2 },
+  orderCardTop: { flexDirection: "row", alignItems: "center", gap: 12 },
   orderCardIcon: { width: 48, height: 48, borderRadius: 14, backgroundColor: "#f3eddf", alignItems: "center", justifyContent: "center" },
+  orderCardIconComplete: { backgroundColor: "#edf7ee" },
   orderIconText: { color: "#bf8b4e", fontSize: 22 },
+  orderIconTextComplete: { color: COLORS.green },
+  orderCardHeaderCopy: { flex: 1, minWidth: 0 },
+  orderTitleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" },
+  orderThumbnails: { flexDirection: "row", gap: 7, marginTop: 12 },
+  orderThumbnail: { width: 42, height: 42, borderRadius: 9, backgroundColor: "#f3eddf" },
+  orderThumbnailMore: { alignItems: "center", justifyContent: "center", backgroundColor: "#f0f1ec" },
+  orderThumbnailMoreText: { color: COLORS.muted, fontSize: 11, fontWeight: "800" },
+  orderItemCount: { marginTop: 12 },
+  orderItemCountText: { color: COLORS.muted, fontSize: 11 },
+  orderCardBottom: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: COLORS.line },
+  orderCardActions: { flexDirection: "row", alignItems: "center", gap: 7, flexWrap: "wrap", justifyContent: "flex-end" },
+  orderActionSecondary: { minHeight: 32, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: COLORS.line, borderRadius: 8, paddingHorizontal: 10, backgroundColor: "#fff" },
+  orderActionSecondaryText: { color: COLORS.text, fontSize: 10, fontWeight: "700" },
+  orderActionPrimary: { minHeight: 32, flexDirection: "row", alignItems: "center", gap: 5, borderRadius: 8, paddingHorizontal: 10, backgroundColor: "#f1f5ef" },
+  orderActionPrimaryText: { color: COLORS.green, fontSize: 10, fontWeight: "800" },
+  orderActionArrow: { color: COLORS.green, fontSize: 16, lineHeight: 16 },
   orderCardBody: { flex: 1 },
   orderName: { color: COLORS.text, fontSize: 14, fontWeight: "800" },
   orderPrice: { color: COLORS.green, fontSize: 15, fontWeight: "800" },
   orderMeta: { color: COLORS.muted, fontSize: 11, marginTop: 4 },
   statusLine: { flexDirection: "row", alignItems: "center", gap: 9, marginTop: 8, flexWrap: "wrap" },
   statusPill: { borderRadius: 15, backgroundColor: "#edf4e8", paddingHorizontal: 10, paddingVertical: 5 },
+  statusPillComplete: { backgroundColor: "#e7f3e8" },
+  statusPillCancelled: { backgroundColor: "#fdebe6" },
+  statusPillPending: { backgroundColor: "#f6eddb" },
   statusPillText: { color: COLORS.green, fontSize: 10, fontWeight: "800" },
   paymentStatus: { color: COLORS.muted, fontSize: 10 },
   chevron: { color: "#9aa59c", fontSize: 25, marginHorizontal: 3 },
   backLink: { alignSelf: "flex-start", paddingVertical: 10, paddingRight: 15 },
   backLinkText: { color: COLORS.green, fontWeight: "700", fontSize: 13 },
-  detailHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: "#f1eadc", borderRadius: 15, padding: 20, marginVertical: 12 },
+  orderBreadcrumb: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 10 },
+  orderBreadcrumbLink: { color: COLORS.muted, fontSize: 11 },
+  orderBreadcrumbSep: { color: "#aab0a8", fontSize: 11 },
+  orderBreadcrumbCurrent: { color: COLORS.text, fontSize: 11, fontWeight: "700", flexShrink: 1 },
+  detailHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: COLORS.paper, borderRadius: 15, borderWidth: 1, borderColor: COLORS.line, padding: 18, marginBottom: 12, flexWrap: "wrap", gap: 12 },
+  detailHeaderCopy: { flex: 1, minWidth: 220 },
+  detailDateRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 7, flexWrap: "wrap" },
+  detailDate: { color: COLORS.muted, fontSize: 11 },
+  detailMeta: { flexDirection: "row", alignItems: "center", gap: 8 },
+  detailMetaIcon: { color: COLORS.orange, fontSize: 16 },
+  detailMetaTitle: { color: COLORS.text, fontSize: 12, fontWeight: "800" },
+  detailMetaText: { color: COLORS.muted, fontSize: 10, marginTop: 2 },
+  orderProgressCard: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", backgroundColor: COLORS.paper, borderRadius: 15, borderWidth: 1, borderColor: COLORS.line, paddingHorizontal: 18, paddingVertical: 20, marginBottom: 12 },
+  orderProgressStep: { flex: 1, alignItems: "center", position: "relative", minWidth: 70 },
+  orderProgressLine: { position: "absolute", left: "-50%", right: "50%", top: 14, height: 2, backgroundColor: "#dfe4dc" },
+  orderProgressLineComplete: { backgroundColor: COLORS.green },
+  orderProgressDot: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: "#dfe4dc", backgroundColor: "#fff", alignItems: "center", justifyContent: "center", marginBottom: 8 },
+  orderProgressDotComplete: { borderColor: COLORS.green, backgroundColor: COLORS.green },
+  orderProgressDotActive: { borderColor: COLORS.orange },
+  orderProgressCheck: { color: COLORS.muted, fontSize: 11, fontWeight: "800" },
+  orderProgressCheckActive: { color: "#fff" },
+  orderProgressLabel: { color: COLORS.text, fontSize: 10, fontWeight: "800", textAlign: "center" },
+  orderProgressDetail: { color: COLORS.muted, fontSize: 9, marginTop: 3, textAlign: "center" },
+  orderDetailLayout: { gap: 12 },
+  orderDetailLayoutWide: { flexDirection: "row", alignItems: "flex-start" },
+  detailItemsCard: { backgroundColor: COLORS.paper, borderRadius: 15, borderWidth: 1, borderColor: COLORS.line, paddingHorizontal: 16, width: "100%" },
+  detailItemsCardWide: { flex: 1 },
+  detailSideColumn: { gap: 12, width: "100%" },
+  detailSideColumnWide: { width: 330 },
+  detailItemImage: { width: 44, height: 44, borderRadius: 9 },
+  detailItemPlaceholder: { width: 44, height: 44, borderRadius: 9, backgroundColor: "#f3eddf", alignItems: "center", justifyContent: "center" },
+  detailItemPlaceholderText: { color: "#bf8b4e", fontSize: 16 },
+  detailItemName: { color: COLORS.text, fontSize: 14, lineHeight: 18, fontWeight: "800" },
+  detailItemVariant: { color: COLORS.muted, fontSize: 11, lineHeight: 15, marginTop: 2 },
+  detailItemQuantity: { color: COLORS.muted, fontSize: 11, marginHorizontal: 10 },
+  detailItemPrice: { minWidth: 58 },
+  detailTotals: { borderTopWidth: 1, borderTopColor: COLORS.line, paddingTop: 8, paddingBottom: 10 },
+  detailInfoCard: { backgroundColor: COLORS.paper, borderRadius: 15, borderWidth: 1, borderColor: COLORS.line, padding: 15 },
+  detailInfoHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 },
+  detailInfoIcon: { width: 28, height: 28, borderRadius: 8, backgroundColor: "#f7eee2", alignItems: "center", justifyContent: "center" },
+  detailInfoIconText: { color: COLORS.orange, fontSize: 13 },
+  detailInfoTitle: { flex: 1, color: COLORS.text, fontSize: 12, fontWeight: "800" },
+  detailInfoLink: { color: COLORS.green, fontSize: 10, fontWeight: "800" },
+  detailInfoText: { color: COLORS.muted, fontSize: 10, lineHeight: 16 },
+  detailUpiNote: { marginTop: 8 },
+  detailActionBar: { flexDirection: "row", gap: 8, marginTop: 12 },
+  detailActionBarNarrow: { flexDirection: "column" },
+  detailActionButton: { flex: 1, minHeight: 40, alignItems: "center", justifyContent: "center", borderRadius: 9 },
+  detailActionSecondary: { backgroundColor: "#fff", borderWidth: 1, borderColor: COLORS.line },
+  detailActionText: { color: COLORS.text, fontSize: 11, fontWeight: "700" },
   orderEyebrow: { color: "#a36529", fontSize: 10, fontWeight: "800", letterSpacing: 1.5 },
   detailTitle: { color: COLORS.green, fontSize: 23, fontWeight: "800", marginTop: 3 },
   receiptAddress: { marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: COLORS.line },
   cancelConfirmation: { backgroundColor: "#fff5f0", borderColor: "#f2d6cc", borderWidth: 1, borderRadius: 12, padding: 13, marginTop: 12 },
-  orderLine: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 14, borderTopWidth: 1, borderTopColor: COLORS.line },
-  orderLineCopy: { flex: 1 },
+  orderLine: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12, paddingVertical: 14, borderTopWidth: 1, borderTopColor: COLORS.line },
+  orderLineCopy: { flex: 1, minWidth: 0 },
   statusDescription: { color: COLORS.muted, fontSize: 12, lineHeight: 20 },
   proofSelected: { color: COLORS.green, fontSize: 11, marginTop: 8 },
   footer: { alignItems: "center", paddingVertical: 26, borderTopWidth: 1, borderTopColor: "#eee9df", backgroundColor: "#f7f2e8" },
