@@ -5,6 +5,7 @@ import type { MenuItem } from "./api";
 
 const TOKEN_KEY = "sfh_customer_token";
 const CART_KEY = "sfh_customer_cart";
+const WISHLIST_KEY = "sfh_customer_wishlist";
 
 export type StoredCart = Record<string, { item: MenuItem; quantity: number }>;
 
@@ -56,6 +57,31 @@ export async function saveCart(cart: StoredCart, userId?: string): Promise<void>
 
 export async function clearCart(userId?: string): Promise<void> {
   await AsyncStorage.removeItem(cartStorageKey(userId));
+}
+
+function wishlistStorageKey(userId?: string) {
+  return userId ? `${WISHLIST_KEY}:${encodeURIComponent(userId)}` : WISHLIST_KEY;
+}
+
+export async function readWishlist(userId?: string): Promise<string[]> {
+  const raw = await AsyncStorage.getItem(wishlistStorageKey(userId));
+  if (!raw) return [];
+  try {
+    const value = JSON.parse(raw);
+    return Array.isArray(value)
+      ? value.filter((id): id is string => typeof id === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveWishlist(ids: string[], userId?: string): Promise<void> {
+  await AsyncStorage.setItem(wishlistStorageKey(userId), JSON.stringify([...new Set(ids)]));
+}
+
+export async function clearWishlist(userId?: string): Promise<void> {
+  await AsyncStorage.removeItem(wishlistStorageKey(userId));
 }
 
 export async function readToken(): Promise<string | null> {

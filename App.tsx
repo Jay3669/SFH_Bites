@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   BackHandler,
   Image,
+  Modal,
   PanResponder,
   Platform,
   Pressable,
@@ -34,11 +35,11 @@ import {
   MenuItem,
   setApiToken,
 } from "./src/api";
-import { clearCart, clearToken, readCart, readToken, saveCart, saveToken } from "./src/storage";
+import { clearCart, clearToken, clearWishlist, readCart, readToken, readWishlist, saveCart, saveToken, saveWishlist } from "./src/storage";
 
-type Screen = "home" | "cart" | "account" | "orders" | "order" | "item" | "notifications";
+type Screen = "home" | "cart" | "account" | "orders" | "order" | "item" | "notifications" | "orderConfirmed" | "wishlist";
 type FoodTypeFilter = "all" | "veg" | "nonVeg";
-const SCREENS: Screen[] = ["home", "cart", "account", "orders", "order", "item", "notifications"];
+const SCREENS: Screen[] = ["home", "cart", "account", "orders", "order", "item", "notifications", "orderConfirmed", "wishlist"];
 const MAX_ITEM_QUANTITY = 5;
 type Cart = Record<string, { item: MenuItem; quantity: number }>;
 type PaymentMethod = "pay_at_restaurant" | "cash_on_delivery" | "upi";
@@ -296,6 +297,13 @@ function AppContent() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
+  const [sortBy, setSortBy] = useState<"recommended" | "priceLow" | "priceHigh" | "name">("recommended");
+  const [filterSheetVisible, setFilterSheetVisible] = useState(false);
+  const [priceFilter, setPriceFilter] = useState<"all" | "under99" | "99to199" | "200plus">("all");
+  const [ratingFilter, setRatingFilter] = useState<"all" | "top">("all");
+  const [offerFilter, setOfferFilter] = useState<"all" | "offers" | "combo">("all");
+  const [wishlist, setWishlist] = useState<Set<string>>(new Set());
+  const [wishlistReady, setWishlistReady] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [foodTypeFilter, setFoodTypeFilter] = useState<FoodTypeFilter>("all");
   const [cart, setCart] = useState<Cart>({});
@@ -491,6 +499,12 @@ function AppContent() {
           setError(errorText(cartError));
         }
       }
+      try {
+        const guestWishlist = await readWishlist();
+        if (active) setWishlist(new Set(guestWishlist));
+      } catch {
+        if (active) setWishlist(new Set());
+      }
       const savedToken = await readToken();
       if (savedToken) {
         setApiToken(savedToken);
@@ -498,6 +512,14 @@ function AppContent() {
           const profile = await loadProfile();
           if (profile.id != null) {
             const userId = String(profile.id);
+            try {
+              const [guestIds, accountIds] = await Promise.all([readWishlist(), readWishlist(userId)]);
+              if (active) setWishlist(new Set([...accountIds, ...guestIds]));
+              await saveWishlist([...new Set([...accountIds, ...guestIds])], userId);
+              await clearWishlist();
+            } catch {
+              if (active) setWishlist(new Set());
+            }
             let accountCart: Cart = {};
             try {
               accountCart = refreshCartItems(await readCart(userId), menuData);
@@ -538,6 +560,7 @@ function AppContent() {
       }
       if (active) {
         setCartReady(cartCanPersist);
+        setWishlistReady(true);
         setTokenReady(true);
         setLoading(false);
       }
@@ -546,6 +569,17 @@ function AppContent() {
       active = false;
     };
   }, [loadProfile, reloadMenu]);
+
+  useEffect(() => {
+    if (!wishlistReady) return;
+    const userId = user?.id == null ? undefined : String(user.id);
+    const timer = setTimeout(() => {
+      void saveWishlist([...wishlist], userId).catch(() => {
+        setError("Could not save your wishlist.");
+      });
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [wishlist, wishlistReady, user?.id]);
 
   useEffect(() => {
     if (!cartReady) return;
@@ -605,15 +639,36 @@ function AppContent() {
 
   const filteredItems = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return categories.flatMap((category) =>
+    const items = categories.flatMap((category) =>
       category.items
         .filter((item) => item.available)
         .filter((item) => categoryFilter === "all" || String(category.id) === categoryFilter)
         .filter((item) => matchesFoodTypeFilter(item.foodType, foodTypeFilter))
+        .filter((item) => {
+          const price = Number(item.price);
+          if (priceFilter === "under99") return price < 99;
+          if (priceFilter === "99to199") return price >= 99 && price <= 199;
+          if (priceFilter === "200plus") return price > 199;
+          return true;
+        })
+        .filter((item) => ratingFilter !== "top" || Boolean(item.recommended || item.bestseller))
+        .filter((item) => {
+          if (offerFilter === "offers") return Boolean(item.special || item.bestseller);
+          if (offerFilter === "combo") return Boolean(item.description?.toLowerCase().includes("combo")) ||
+            Boolean(item.name.toLowerCase().includes("combo"));
+          return true;
+        })
         .filter((item) => !query || `${item.name} ${item.variantName || ""} ${item.description || ""} ${category.name}`.toLowerCase().includes(query))
         .map((item) => ({ item, category })),
     );
-  }, [categories, categoryFilter, foodTypeFilter, search]);
+    return [...items].sort((a, b) => {
+      if (sortBy === "priceLow") return Number(a.item.price) - Number(b.item.price);
+      if (sortBy === "priceHigh") return Number(b.item.price) - Number(a.item.price);
+      if (sortBy === "name") return a.item.name.localeCompare(b.item.name);
+      return Number(b.item.recommended || b.item.bestseller || b.item.special || 0) -
+        Number(a.item.recommended || a.item.bestseller || a.item.special || 0);
+    });
+  }, [categories, categoryFilter, foodTypeFilter, search, sortBy, priceFilter, ratingFilter, offerFilter]);
 
   const run = async (action: () => Promise<void>) => {
     setError("");
@@ -711,6 +766,18 @@ function AppContent() {
       setApiToken(result.token);
       setCartReady(false);
       setUser(result.user);
+      if (result.user.id != null) {
+        try {
+          const userId = String(result.user.id);
+          const [guestIds, accountIds] = await Promise.all([readWishlist(), readWishlist(userId)]);
+          const mergedIds = [...new Set([...accountIds, ...guestIds])];
+          setWishlist(new Set(mergedIds));
+          await saveWishlist(mergedIds, userId);
+          await clearWishlist();
+        } catch {
+          setWishlist(new Set());
+        }
+      }
       let accountCart: Cart = {};
       if (result.user.id != null) {
         const userId = String(result.user.id);
@@ -761,6 +828,8 @@ function AppContent() {
       setOrders([]);
       setCart({});
       if (userId) await clearCart(userId);
+      await saveWishlist([...wishlist], undefined);
+      setWishlist(new Set(wishlist));
       setScreen("home");
       setNotice("You have signed out.");
     });
@@ -955,7 +1024,7 @@ function AppContent() {
       setSelectedOrder(result.order);
       setCart({});
       checkoutAttempt.current = null;
-      setScreen("order");
+      setScreen("orderConfirmed");
       setNotice(
         payment === "upi"
           ? "Order placed. Payment is pending until the team confirms your UPI payment."
@@ -1187,6 +1256,7 @@ function AppContent() {
             ["home", "Menu"],
             ["orders", "My orders"],
             ["notifications", "Notifications"],
+            ["wishlist", "Wishlist"],
             ["account", user ? "My account" : "Sign in"],
           ].map(([id, label]) => (
             <Pressable
@@ -1227,6 +1297,7 @@ function AppContent() {
             ["home", "Menu"],
             ["orders", "Orders"],
             ["notifications", "Notifications"],
+            ["wishlist", "Wishlist"],
             ["account", user ? "Account" : "Sign in"],
           ].map(([id, label]) => (
             <Pressable
@@ -1262,6 +1333,29 @@ function AppContent() {
     </View>
   );
 
+  const renderOrderConfirmation = () => (
+    <View style={styles.orderConfirmation}>
+      <View style={styles.confirmationCheckRing}>
+        <View style={styles.confirmationCheck}>
+          <Text style={styles.confirmationCheckText}>✓</Text>
+        </View>
+      </View>
+      <Text style={styles.confirmationEyebrow}>THANK YOU</Text>
+      <Text style={styles.confirmationTitle}>Order Confirmed!</Text>
+      <Text style={styles.confirmationSubtitle}>Your delicious meal is now being prepared.</Text>
+      {selectedOrder ? (
+        <View style={styles.confirmationOrderId}>
+          <Text style={styles.confirmationOrderLabel}>ORDER NUMBER</Text>
+          <Text style={styles.confirmationOrderNumber}>#{selectedOrder.orderNumber || orderId(selectedOrder)}</Text>
+        </View>
+      ) : null}
+      <View style={styles.confirmationActions}>
+        <Button label="Track your order" onPress={() => setScreen("order")} />
+        <Button label="Back to home" kind="secondary" onPress={() => setScreen("home")} />
+      </View>
+    </View>
+  );
+
   const renderMenu = () => (
     <>
       <View style={[styles.hero, compact && styles.heroCompact, medium && styles.heroMedium]}>
@@ -1276,6 +1370,50 @@ function AppContent() {
           <Text style={styles.heroArtCaption}>Made fresh. Loved always.</Text>
         </View> : null}
       </View>
+        <View style={styles.premiumOffers}>
+          {[
+            ["◉", "Combo Offers", "Save more"],
+            ["%", "Offers", "Today’s deals"],
+            ["✦", "Party Mode", "Feeds a crowd"],
+            ["₹", "Under 99", "Great value"],
+            ["★", "Ratings", "Loved by all"],
+          ].map(([icon, title, subtitle]) => (
+            <Pressable
+              key={title}
+              accessibilityRole="button"
+              onPress={() => {
+                setCategoryFilter("all");
+                setFoodTypeFilter("all");
+                if (title === "Under 99") setSortBy("priceLow");
+                else setSortBy("recommended");
+              }}
+              style={styles.premiumOfferItem}
+            >
+              <View style={styles.premiumOfferIcon}><Text style={styles.premiumOfferIconText}>{icon}</Text></View>
+              <Text numberOfLines={1} style={styles.premiumOfferTitle}>{title}</Text>
+              <Text numberOfLines={1} style={styles.premiumOfferSubtitle}>{subtitle}</Text>
+            </Pressable>
+          ))}
+        </View>
+
+        {user && notifications.length ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => navigateSection("notifications")}
+            style={styles.homeNotificationCard}
+          >
+            <View style={styles.homeNotificationIcon}><Text style={styles.homeNotificationIconText}>♢</Text></View>
+            <View style={styles.homeNotificationCopy}>
+              <Text style={styles.homeNotificationTitle}>
+                {notifications[0].title}
+              </Text>
+              <Text numberOfLines={1} style={styles.homeNotificationBody}>{notifications[0].body}</Text>
+            </View>
+            {unreadNotifications ? <View style={styles.homeNotificationBadge}><Text style={styles.homeNotificationBadgeText}>{unreadNotifications > 99 ? "99+" : unreadNotifications}</Text></View> : null}
+            <Text style={styles.homeNotificationArrow}>›</Text>
+          </Pressable>
+        ) : null}
+
       <View style={styles.menuArea}>
         <View style={[styles.menuHeadingRow, compact && styles.menuHeadingRowCompact]}>
           <SectionTitle title="Our menu" subtitle="A few favourites, prepared fresh for you." />
@@ -1283,6 +1421,32 @@ function AppContent() {
             <Text style={styles.closedBadge}>Ordering unavailable</Text>
           ) : null}
         </View>
+        {categories.length ? (
+          <View style={styles.categorySection}>
+            <Text style={styles.categorySectionTitle}>Shop by category</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryCardRow}>
+              {categories.map((category) => (
+                <Pressable
+                  key={`category-card-${String(category.id)}`}
+                  accessibilityRole="button"
+                  onPress={() => setCategoryFilter(String(category.id))}
+                  style={[styles.categoryCard, categoryFilter === String(category.id) && styles.categoryCardSelected]}
+                >
+                  {category.items.find((item) => item.imageUrl)?.imageUrl ? (
+                    <Image
+                      source={{ uri: category.items.find((item) => item.imageUrl)?.imageUrl as string }}
+                      style={styles.categoryCardImage}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View style={styles.categoryCardImagePlaceholder}><Text style={styles.categoryCardPlaceholderText}>✦</Text></View>
+                  )}
+                  <Text numberOfLines={1} style={styles.categoryCardName}>{category.name}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
         <View style={styles.searchBox}>
           <Text style={styles.searchIcon}>⌕</Text>
           <TextInput
@@ -1294,6 +1458,36 @@ function AppContent() {
             accessibilityLabel="Search menu"
           />
           {search ? <Pressable onPress={() => setSearch("")}><Text style={styles.clearSearch}>Clear</Text></Pressable> : null}
+        </View>
+        <View style={styles.menuToolbar}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => setFilterSheetVisible(true)}
+            style={styles.menuToolbarButton}
+          >
+            <Text style={styles.menuToolbarIcon}>≡</Text>
+            <Text style={styles.menuToolbarText}>
+              Filter: {foodTypeFilter === "all" ? "All" : foodTypeFilter === "veg" ? "Veg" : "Non-Veg"}
+            </Text>
+          </Pressable>
+          <View style={styles.sortControl}>
+            <Text style={styles.sortLabel}>Sort by:</Text>
+            {([
+              ["recommended", "Recommended"],
+              ["priceLow", "Price ↑"],
+              ["priceHigh", "Price ↓"],
+              ["name", "A–Z"],
+            ] as const).map(([value, label]) => (
+              <Pressable
+                key={value}
+                accessibilityRole="button"
+                onPress={() => setSortBy(value)}
+                style={[styles.sortOption, sortBy === value && styles.sortOptionActive]}
+              >
+                <Text style={[styles.sortOptionText, sortBy === value && styles.sortOptionTextActive]}>{label}</Text>
+              </Pressable>
+            ))}
+          </View>
         </View>
         <Text style={styles.filterHeading}>Food type</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.foodTypeFilterRow}>
@@ -1347,6 +1541,21 @@ function AppContent() {
                   ) : (
                     <View style={styles.foodPlaceholder}><Text style={styles.foodEmoji}>✦</Text><Text style={styles.foodPlaceholderText}>Freshly made</Text></View>
                   )}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={wishlist.has(String(item.id)) ? `Remove ${item.name} from wishlist` : `Add ${item.name} to wishlist`}
+                    onPress={() => setWishlist((current) => {
+                      const next = new Set(current);
+                      if (next.has(String(item.id))) next.delete(String(item.id));
+                      else next.add(String(item.id));
+                      return next;
+                    })}
+                    style={styles.wishlistButton}
+                  >
+                    <Text style={[styles.wishlistIcon, wishlist.has(String(item.id)) && styles.wishlistIconSelected]}>
+                      {wishlist.has(String(item.id)) ? "♥" : "♡"}
+                    </Text>
+                  </Pressable>
                   {item.foodType ? (
                     <View style={styles.foodTag}>
                       <View style={[styles.foodDot, String(item.foodType).toLowerCase().includes("non") && styles.nonVegDot]} />
@@ -1427,6 +1636,21 @@ function AppContent() {
             {selectedMenuItem.foodType ? <Text style={styles.statusDescription}>{titleCase(selectedMenuItem.foodType)} choice</Text> : null}
             <Text style={styles.itemDetailDescription}>{selectedMenuItem.description || "Freshly prepared with care by Surya Food Hub."}</Text>
             <Text style={styles.itemDetailPrice}>{money(selectedMenuItem.price)}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={wishlist.has(String(selectedMenuItem.id)) ? "Remove from wishlist" : "Add to wishlist"}
+              onPress={() => setWishlist((current) => {
+                const next = new Set(current);
+                if (next.has(String(selectedMenuItem.id))) next.delete(String(selectedMenuItem.id));
+                else next.add(String(selectedMenuItem.id));
+                return next;
+              })}
+              style={styles.itemWishlistButton}
+            >
+              <Text style={[styles.itemWishlistText, wishlist.has(String(selectedMenuItem.id)) && styles.itemWishlistTextSelected]}>
+                {wishlist.has(String(selectedMenuItem.id)) ? "♥ Saved to wishlist" : "♡ Save to wishlist"}
+              </Text>
+            </Pressable>
             <Button
               label={(cart[String(selectedMenuItem.id)]?.quantity || 0) >= MAX_ITEM_QUANTITY
                 ? "Limit reached · 5"
@@ -1450,6 +1674,178 @@ function AppContent() {
       </View>
     );
   };
+
+  const renderFilterSheet = () => (
+    <Modal
+      visible={filterSheetVisible}
+      transparent
+      animationType="slide"
+      onRequestClose={() => setFilterSheetVisible(false)}
+    >
+      <View style={styles.filterModalBackdrop}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close filters"
+          onPress={() => setFilterSheetVisible(false)}
+          style={styles.filterModalDismiss}
+        />
+        <View style={[styles.filterSheet, compact && styles.filterSheetCompact]}>
+          <View style={styles.filterSheetHandle} />
+          <View style={styles.filterSheetHeader}>
+            <Text style={styles.filterSheetTitle}>Filters & Sort</Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setFilterSheetVisible(false)}
+              style={styles.filterSheetClose}
+            >
+              <Text style={styles.filterSheetCloseText}>×</Text>
+            </Pressable>
+          </View>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.filterSheetContent}
+          >
+            <Text style={styles.filterSectionTitle}>Sort by</Text>
+            <View style={styles.filterOptionRow}>
+              {([
+                ["recommended", "Recommended"],
+                ["priceLow", "Price: Low to High"],
+                ["priceHigh", "Price: High to Low"],
+                ["name", "Name: A to Z"],
+              ] as const).map(([value, label]) => (
+                <Pressable
+                  key={value}
+                  accessibilityRole="button"
+                  onPress={() => setSortBy(value)}
+                  style={[styles.filterOption, sortBy === value && styles.filterOptionSelected]}
+                >
+                  <Text style={[styles.filterOptionText, sortBy === value && styles.filterOptionTextSelected]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={styles.filterSectionTitle}>Food type</Text>
+            <View style={styles.filterOptionRow}>
+              {([
+                ["all", "All"],
+                ["veg", "Veg"],
+                ["nonVeg", "Non-Veg"],
+              ] as const).map(([value, label]) => (
+                <Pressable
+                  key={value}
+                  accessibilityRole="button"
+                  onPress={() => setFoodTypeFilter(value)}
+                  style={[styles.filterOption, foodTypeFilter === value && styles.filterOptionSelected]}
+                >
+                  <Text style={[styles.filterOptionText, foodTypeFilter === value && styles.filterOptionTextSelected]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={styles.filterSectionTitle}>Cuisine / Category</Text>
+            <View style={styles.filterOptionRow}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setCategoryFilter("all")}
+                style={[styles.filterOption, categoryFilter === "all" && styles.filterOptionSelected]}
+              >
+                <Text style={[styles.filterOptionText, categoryFilter === "all" && styles.filterOptionTextSelected]}>All categories</Text>
+              </Pressable>
+              {categories.map((category) => (
+                <Pressable
+                  key={`filter-category-${String(category.id)}`}
+                  accessibilityRole="button"
+                  onPress={() => setCategoryFilter(String(category.id))}
+                  style={[styles.filterOption, categoryFilter === String(category.id) && styles.filterOptionSelected]}
+                >
+                  <Text style={[styles.filterOptionText, categoryFilter === String(category.id) && styles.filterOptionTextSelected]}>
+                    {category.name}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={styles.filterSectionTitle}>Price range</Text>
+            <View style={styles.filterOptionRow}>
+              {([
+                ["all", "All prices"],
+                ["under99", "Under ₹99"],
+                ["99to199", "₹99–₹199"],
+                ["200plus", "₹200+"],
+              ] as const).map(([value, label]) => (
+                <Pressable
+                  key={value}
+                  accessibilityRole="button"
+                  onPress={() => setPriceFilter(value)}
+                  style={[styles.filterOption, priceFilter === value && styles.filterOptionSelected]}
+                >
+                  <Text style={[styles.filterOptionText, priceFilter === value && styles.filterOptionTextSelected]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={styles.filterSectionTitle}>Ratings</Text>
+            <View style={styles.filterOptionRow}>
+              {([
+                ["all", "All ratings"],
+                ["top", "★ Top rated"],
+              ] as const).map(([value, label]) => (
+                <Pressable
+                  key={value}
+                  accessibilityRole="button"
+                  onPress={() => setRatingFilter(value)}
+                  style={[styles.filterOption, ratingFilter === value && styles.filterOptionSelected]}
+                >
+                  <Text style={[styles.filterOptionText, ratingFilter === value && styles.filterOptionTextSelected]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={styles.filterSectionTitle}>Offers</Text>
+            <View style={styles.filterOptionRow}>
+              {([
+                ["all", "All items"],
+                ["offers", "Special offers"],
+                ["combo", "Combo offers"],
+              ] as const).map(([value, label]) => (
+                <Pressable
+                  key={value}
+                  accessibilityRole="button"
+                  onPress={() => setOfferFilter(value)}
+                  style={[styles.filterOption, offerFilter === value && styles.filterOptionSelected]}
+                >
+                  <Text style={[styles.filterOptionText, offerFilter === value && styles.filterOptionTextSelected]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </ScrollView>
+          <View style={styles.filterSheetActions}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setSortBy("recommended");
+                setFoodTypeFilter("all");
+                setCategoryFilter("all");
+                setPriceFilter("all");
+                setRatingFilter("all");
+                setOfferFilter("all");
+              }}
+              style={styles.filterClearButton}
+            >
+              <Text style={styles.filterClearText}>Clear all</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setFilterSheetVisible(false)}
+              style={styles.filterApplyButton}
+            >
+              <Text style={styles.filterApplyText}>Show {filteredItems.length} items</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
 
   const renderCart = () => (
     <View style={styles.contentPanel}>
@@ -1843,6 +2239,69 @@ function AppContent() {
     </View>
   );
 
+  const renderWishlist = () => {
+    const items = categories.flatMap((category) =>
+      category.items
+        .filter((item) => wishlist.has(String(item.id)))
+        .map((item) => ({ item, category })),
+    );
+    return (
+      <View style={styles.contentPanel}>
+        <SectionTitle title="Your Wishlist" subtitle="Your favourite dishes, saved for later." />
+        {items.length ? (
+          <View style={[styles.productGrid, wide && styles.productGridWide]}>
+            {items.map(({ item, category }) => (
+              <View key={`wishlist-${String(item.id)}`} style={[styles.productCard, wide && styles.productCardWide, medium && styles.productCardMedium]}>
+                <View style={styles.productImageWrap}>
+                  {item.imageUrl ? (
+                    <Image source={{ uri: item.imageUrl }} style={styles.productImage} resizeMode="cover" />
+                  ) : (
+                    <View style={styles.foodPlaceholder}><Text style={styles.foodEmoji}>✦</Text><Text style={styles.foodPlaceholderText}>Freshly made</Text></View>
+                  )}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${item.name} from wishlist`}
+                    onPress={() => setWishlist((current) => {
+                      const next = new Set(current);
+                      next.delete(String(item.id));
+                      return next;
+                    })}
+                    style={styles.wishlistButton}
+                  >
+                    <Text style={[styles.wishlistIcon, styles.wishlistIconSelected]}>♥</Text>
+                  </Pressable>
+                </View>
+                <View style={styles.productInfo}>
+                  <Text style={styles.productCategory}>{category.name}</Text>
+                  <Pressable accessibilityRole="button" onPress={() => { setSelectedMenuItem(item); setScreen("item"); }}>
+                    <Text style={styles.productName}>{item.name}</Text>
+                  </Pressable>
+                  {item.description ? <Text numberOfLines={2} style={styles.productDescription}>{item.description}</Text> : null}
+                  <View style={styles.productBottom}>
+                    <Text style={styles.productPrice}>{money(item.price)}</Text>
+                    <Button
+                      label={cart[String(item.id)] ? `Add more · ${cart[String(item.id)].quantity}` : "Add"}
+                      onPress={() => addToCart(item)}
+                      disabled={(cart[String(item.id)]?.quantity || 0) >= MAX_ITEM_QUANTITY}
+                      compact
+                    />
+                  </View>
+                </View>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyIcon}>♡</Text>
+            <Text style={styles.emptyTitle}>Your wishlist is empty</Text>
+            <Text style={styles.stateText}>Tap the heart on dishes you want to save for later.</Text>
+            <Button label="Browse menu" onPress={() => setScreen("home")} />
+          </View>
+        )}
+      </View>
+    );
+  };
+
   const renderNotifications = () => (
     <View style={styles.contentPanel}>
       <SectionTitle title="Order updates" subtitle="Important updates from your Surya Food Hub orders." />
@@ -2071,6 +2530,7 @@ function AppContent() {
   return (
     <SafeAreaView style={styles.safe} {...backSwipeResponder.panHandlers}>
       <StatusBar style="dark" />
+      {renderFilterSheet()}
       {renderHeader()}
       <ScrollView
         style={[styles.pageScroll, Platform.OS === "web" ? WEB_SCROLL_VIEW_STYLE : null]}
@@ -2124,7 +2584,9 @@ function AppContent() {
           {screen === "account" ? renderAccount() : null}
           {screen === "orders" ? renderOrders() : null}
           {screen === "notifications" ? renderNotifications() : null}
+          {screen === "wishlist" ? renderWishlist() : null}
           {screen === "order" ? renderOrderDetail() : null}
+          {screen === "orderConfirmed" ? renderOrderConfirmation() : null}
         </View>
         {renderFooter()}
       </ScrollView>
@@ -2218,6 +2680,21 @@ const styles = StyleSheet.create({
   heroArtMedium: { width: 195, height: 195 },
   heroLogo: { width: 155, height: 155 },
   heroArtCaption: { color: COLORS.green, fontSize: 10, fontWeight: "700", marginTop: -6 },
+  premiumOffers: { flexDirection: "row", justifyContent: "space-around", alignItems: "flex-start", flexWrap: "wrap", gap: 10, marginBottom: 20 },
+  premiumOfferItem: { width: 104, maxWidth: "18%", minWidth: 72, alignItems: "center", paddingVertical: 8 },
+  premiumOfferIcon: { width: 58, height: 58, borderRadius: 29, backgroundColor: "#f6efe2", borderWidth: 1, borderColor: "#eadfc9", alignItems: "center", justifyContent: "center", marginBottom: 8 },
+  premiumOfferIconText: { color: COLORS.orange, fontSize: 21, fontWeight: "900" },
+  premiumOfferTitle: { color: COLORS.text, fontSize: 11, fontWeight: "800", textAlign: "center" },
+  premiumOfferSubtitle: { color: COLORS.muted, fontSize: 9, marginTop: 3, textAlign: "center" },
+  homeNotificationCard: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 20, padding: 13, borderRadius: 13, backgroundColor: "#f8f7f2", borderWidth: 1, borderColor: COLORS.line },
+  homeNotificationIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: "#edf4e8", alignItems: "center", justifyContent: "center" },
+  homeNotificationIconText: { color: COLORS.green, fontSize: 17 },
+  homeNotificationCopy: { flex: 1, minWidth: 0 },
+  homeNotificationTitle: { color: COLORS.text, fontSize: 12, fontWeight: "800" },
+  homeNotificationBody: { color: COLORS.muted, fontSize: 10, marginTop: 3 },
+  homeNotificationBadge: { minWidth: 18, height: 18, borderRadius: 9, backgroundColor: "#c84a3a", alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
+  homeNotificationBadgeText: { color: "#fff", fontSize: 9, fontWeight: "800" },
+  homeNotificationArrow: { color: COLORS.muted, fontSize: 20 },
   menuArea: { paddingBottom: 20 },
   menuHeadingRow: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 12 },
   menuHeadingRowCompact: { alignItems: "flex-start", flexDirection: "column", gap: 0 },
@@ -2228,6 +2705,46 @@ const styles = StyleSheet.create({
   searchBox: { minHeight: 52, borderColor: COLORS.line, borderWidth: 1, borderRadius: 13, backgroundColor: COLORS.paper, flexDirection: "row", alignItems: "center", paddingHorizontal: 14, marginBottom: 16 },
   searchIcon: { color: COLORS.muted, fontSize: 24, marginRight: 9 },
   searchInput: { flex: 1, color: COLORS.text, fontSize: 14, paddingVertical: 12 },
+  categorySection: { marginBottom: 18 },
+  categorySectionTitle: { color: COLORS.text, fontSize: 15, fontWeight: "800", marginBottom: 10 },
+  categoryCardRow: { gap: 10, paddingRight: 12 },
+  categoryCard: { width: 112, borderRadius: 12, borderWidth: 1, borderColor: COLORS.line, backgroundColor: COLORS.paper, padding: 7, alignItems: "center" },
+  categoryCardSelected: { borderColor: COLORS.green, backgroundColor: "#f3f7f1" },
+  categoryCardImage: { width: 96, height: 70, borderRadius: 9 },
+  categoryCardImagePlaceholder: { width: 96, height: 70, borderRadius: 9, backgroundColor: "#f3eddf", alignItems: "center", justifyContent: "center" },
+  categoryCardPlaceholderText: { color: "#bf8b4e", fontSize: 20 },
+  categoryCardName: { width: "100%", color: COLORS.text, fontSize: 11, fontWeight: "800", textAlign: "center", marginTop: 7 },
+  menuToolbar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10, flexWrap: "wrap" },
+  menuToolbarButton: { flexDirection: "row", alignItems: "center", minHeight: 36, paddingHorizontal: 11, borderWidth: 1, borderColor: COLORS.line, borderRadius: 9, backgroundColor: COLORS.paper, gap: 7 },
+  menuToolbarIcon: { color: COLORS.green, fontSize: 16 },
+  menuToolbarText: { color: COLORS.text, fontSize: 11, fontWeight: "700" },
+  filterModalBackdrop: { flex: 1, backgroundColor: "rgba(20, 42, 32, 0.42)", justifyContent: "flex-end" },
+  filterModalDismiss: { flex: 1 },
+  filterSheet: { width: "100%", maxHeight: "82%", alignSelf: "center", backgroundColor: COLORS.paper, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 18, paddingBottom: 14 },
+  filterSheetCompact: { maxHeight: "88%" },
+  filterSheetHandle: { width: 44, height: 4, borderRadius: 2, backgroundColor: "#d8ddd6", alignSelf: "center", marginTop: 8, marginBottom: 4 },
+  filterSheetHeader: { height: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderBottomWidth: 1, borderBottomColor: COLORS.line },
+  filterSheetTitle: { color: COLORS.text, fontSize: 17, fontWeight: "900" },
+  filterSheetClose: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  filterSheetCloseText: { color: COLORS.muted, fontSize: 25, lineHeight: 28 },
+  filterSheetContent: { paddingTop: 10, paddingBottom: 12 },
+  filterSectionTitle: { color: COLORS.text, fontSize: 12, fontWeight: "900", marginTop: 8, marginBottom: 8 },
+  filterOptionRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  filterOption: { minHeight: 36, alignItems: "center", justifyContent: "center", borderRadius: 18, borderWidth: 1, borderColor: COLORS.line, backgroundColor: "#fff", paddingHorizontal: 12, paddingVertical: 8 },
+  filterOptionSelected: { borderColor: COLORS.green, backgroundColor: "#edf4ee" },
+  filterOptionText: { color: COLORS.muted, fontSize: 11, fontWeight: "700" },
+  filterOptionTextSelected: { color: COLORS.green },
+  filterSheetActions: { flexDirection: "row", gap: 9, paddingTop: 10, borderTopWidth: 1, borderTopColor: COLORS.line },
+  filterClearButton: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 10, borderWidth: 1, borderColor: COLORS.line, backgroundColor: "#fff" },
+  filterClearText: { color: COLORS.text, fontSize: 12, fontWeight: "800" },
+  filterApplyButton: { flex: 1.5, minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: COLORS.green },
+  filterApplyText: { color: "#fff", fontSize: 12, fontWeight: "900" },
+  sortControl: { flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" },
+  sortLabel: { color: COLORS.muted, fontSize: 10, marginRight: 3 },
+  sortOption: { paddingHorizontal: 7, paddingVertical: 7, borderRadius: 7, backgroundColor: "#f2f0e9" },
+  sortOptionActive: { backgroundColor: COLORS.green },
+  sortOptionText: { color: COLORS.muted, fontSize: 9, fontWeight: "700" },
+  sortOptionTextActive: { color: "#fff" },
   clearSearch: { color: COLORS.green, fontWeight: "700", fontSize: 12, padding: 8 },
   filterHeading: { color: COLORS.muted, fontSize: 11, fontWeight: "800", marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.8 },
   foodTypeFilterRow: { gap: 9, paddingBottom: 13, paddingRight: 14 },
@@ -2247,6 +2764,9 @@ const styles = StyleSheet.create({
   productCardMedium: { width: "48.5%" },
   productImageWrap: { height: 155, backgroundColor: "#f3eddf", position: "relative", alignItems: "center", justifyContent: "center" },
   productImage: { width: "100%", height: "100%" },
+  wishlistButton: { position: "absolute", left: 10, top: 10, width: 34, height: 34, borderRadius: 17, backgroundColor: "rgba(255,255,255,0.94)", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#eeeae0" },
+  wishlistIcon: { color: COLORS.muted, fontSize: 18, lineHeight: 20 },
+  wishlistIconSelected: { color: "#c84a3a" },
   productBadges: { position: "absolute", right: 10, top: 10, alignItems: "flex-end", gap: 5, maxWidth: "70%" },
   productBadge: { color: COLORS.green, fontSize: 9, fontWeight: "800", backgroundColor: "#fffaf0ed", borderRadius: 12, overflow: "hidden", paddingHorizontal: 8, paddingVertical: 5 },
   foodPlaceholder: { alignItems: "center", justifyContent: "center", width: "100%", height: "100%", backgroundColor: "#f3eddf" },
@@ -2268,6 +2788,9 @@ const styles = StyleSheet.create({
   itemDetailTitle: { color: COLORS.text, fontSize: 27, lineHeight: 34, fontWeight: "800", marginTop: 7 },
   itemDetailDescription: { color: COLORS.muted, fontSize: 14, lineHeight: 22, marginTop: 13 },
   itemDetailPrice: { color: COLORS.green, fontSize: 23, fontWeight: "800", marginTop: 16, marginBottom: 8 },
+  itemWishlistButton: { alignSelf: "flex-start", minHeight: 36, justifyContent: "center", marginBottom: 10 },
+  itemWishlistText: { color: COLORS.muted, fontSize: 12, fontWeight: "800" },
+  itemWishlistTextSelected: { color: "#c84a3a" },
   relatedItems: { marginTop: 30 },
   relatedItem: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 13, borderTopWidth: 1, borderTopColor: COLORS.line },
   cartRecovery: { backgroundColor: "#fff6e5", borderWidth: 1, borderColor: "#ead9b7", borderRadius: 13, padding: 15, alignItems: "center", marginBottom: 16 },
@@ -2478,6 +3001,17 @@ const styles = StyleSheet.create({
   orderLineCopy: { flex: 1, minWidth: 0 },
   statusDescription: { color: COLORS.muted, fontSize: 12, lineHeight: 20 },
   proofSelected: { color: COLORS.green, fontSize: 11, marginTop: 8 },
+  orderConfirmation: { minHeight: 560, alignItems: "center", justifyContent: "center", alignSelf: "center", width: "100%", maxWidth: 620, paddingHorizontal: 18, paddingVertical: 48 },
+  confirmationCheckRing: { width: 138, height: 138, borderRadius: 69, backgroundColor: "#edf7ee", alignItems: "center", justifyContent: "center", marginBottom: 24, borderWidth: 12, borderColor: "#f6faf3" },
+  confirmationCheck: { width: 82, height: 82, borderRadius: 41, backgroundColor: COLORS.green, alignItems: "center", justifyContent: "center" },
+  confirmationCheckText: { color: "#fff", fontSize: 48, lineHeight: 52, fontWeight: "900" },
+  confirmationEyebrow: { color: COLORS.orange, fontSize: 11, fontWeight: "900", letterSpacing: 2, marginBottom: 6 },
+  confirmationTitle: { color: COLORS.green, fontSize: 34, lineHeight: 42, fontWeight: "900", textAlign: "center" },
+  confirmationSubtitle: { color: COLORS.muted, fontSize: 14, lineHeight: 21, textAlign: "center", marginTop: 8 },
+  confirmationOrderId: { minWidth: 210, alignItems: "center", marginTop: 22, borderRadius: 12, borderWidth: 1, borderColor: COLORS.line, backgroundColor: "#fff", paddingVertical: 12 },
+  confirmationOrderLabel: { color: COLORS.muted, fontSize: 9, fontWeight: "800", letterSpacing: 1.2 },
+  confirmationOrderNumber: { color: COLORS.text, fontSize: 16, fontWeight: "900", marginTop: 3 },
+  confirmationActions: { width: "100%", maxWidth: 360, gap: 9, marginTop: 24 },
   footer: { alignItems: "center", paddingVertical: 26, borderTopWidth: 1, borderTopColor: "#eee9df", backgroundColor: "#f7f2e8" },
   footerBrand: { color: COLORS.green, fontSize: 14, fontWeight: "800" },
   footerText: { color: COLORS.muted, fontSize: 11, marginTop: 5 },
