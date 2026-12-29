@@ -128,6 +128,36 @@ export interface HomeBanner {
   displayOrder: number;
 }
 
+export interface PromotionalCampaign {
+  id: string;
+  name: string;
+  description: string;
+  code: string;
+  campaign_type: "weekly" | "monthly" | "preorder" | "customer" | "festival" | "birthday";
+  status: "draft" | "scheduled" | "active" | "paused" | "inactive";
+  starts_at: string;
+  ends_at: string;
+  timezone: string;
+  pause_reason: string | null;
+  is_collected?: boolean;
+  configuration: {
+    weekdays?: number[];
+    startTime?: string;
+    endTime?: string;
+    categoryIds?: Array<string | number>;
+    menuItemIds?: Array<string | number>;
+    minimumQuantity?: number;
+    minimumOrderAmount?: number;
+    discountType?: "percentage" | "fixed";
+    discountValue?: number;
+    maximumDiscount?: number | null;
+    minAdvanceBookingHours?: number;
+    maxAdvanceBookingDays?: number | null;
+    fulfillmentTypes?: Array<"pickup" | "delivery">;
+    [key: string]: unknown;
+  };
+}
+
 export interface CustomerHomeBanners {
   defaultBannerEnabled: boolean;
   banners: HomeBanner[];
@@ -292,6 +322,28 @@ const json = (method: string, body?: unknown): RequestInit => ({
 export const api = {
   config: () => request<CustomerConfig>("/api/customer/config"),
   homeBanners: () => request<CustomerHomeBanners>("/api/customer/home-banners"),
+  promotionalCampaigns: () =>
+    request<{ campaigns: PromotionalCampaign[] }>("/api/promotions/offers"),
+  customerPromotionalCampaigns: () =>
+    request<{
+      campaigns: PromotionalCampaign[];
+      membership: { qualifyingOrders: number; qualifyingSpend: number; segments: string[] };
+    }>("/api/promotions/customer"),
+  collectPromotionalCampaign: (campaignId: PromotionalCampaign["id"]) =>
+    request<{ campaignId: string; isCollected: boolean }>(
+      "/api/promotions/customer/collect",
+      json("POST", { campaignId }),
+    ),
+  validatePromotionalCampaign: (body: {
+    code: string;
+    scheduledAt?: string | null;
+    fulfillmentType: "pickup" | "delivery";
+    addressId?: Address["id"];
+    items: { menuItemId: MenuItem["id"]; quantity: number }[];
+  }) => request<{ eligible: boolean; reason: string | null; discountAmount: number; code: string }>(
+    "/api/promotions/customer/validate",
+    json("POST", body),
+  ),
   menu: () => request<{ categories: MenuCategory[] }>("/api/customer/menu"),
   register: (body: {
     first_name: string;
@@ -331,6 +383,8 @@ export const api = {
     paymentMethod: "pay_at_restaurant" | "cash_on_delivery" | "upi";
     addressId?: Address["id"];
     deliveryInstructions?: string;
+    scheduledAt?: string | null;
+    campaignCode?: string;
     items: { menuItemId: MenuItem["id"]; quantity: number }[];
     idempotencyKey: string;
   }) => request<{ order: CustomerOrder }>("/api/customer/orders", json("POST", body)),

@@ -35,6 +35,7 @@ import {
   CustomerUser,
   MenuCategory,
   MenuItem,
+  PromotionalCampaign,
   getApiBaseUrl,
   setApiAuthExpiredHandler,
   setApiRefreshToken,
@@ -42,12 +43,19 @@ import {
 } from "./src/api";
 import { clearCart, clearRefreshToken, clearToken, clearWishlist, readCart, readRefreshToken, readToken, readWishlist, saveCart, saveRefreshToken, saveToken, saveWishlist } from "./src/storage";
 
-type Screen = "home" | "cart" | "account" | "orders" | "order" | "item" | "notifications" | "orderConfirmed" | "wishlist";
+type Screen = "home" | "cart" | "account" | "orders" | "order" | "item" | "notifications" | "orderConfirmed" | "wishlist" | "offers";
 type FoodTypeFilter = "all" | "veg" | "nonVeg";
-const SCREENS: Screen[] = ["home", "cart", "account", "orders", "order", "item", "notifications", "orderConfirmed", "wishlist"];
+const SCREENS: Screen[] = ["home", "cart", "account", "orders", "order", "item", "notifications", "orderConfirmed", "wishlist", "offers"];
 const MAX_ITEM_QUANTITY = 5;
 type Cart = Record<string, { item: MenuItem; quantity: number }>;
 type PaymentMethod = "pay_at_restaurant" | "cash_on_delivery" | "upi";
+type CampaignValidation = { signature: string; discountAmount: number; code: string };
+
+function localScheduleToIso(value: string) {
+  if (!value.trim()) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
 
 function HomeBannerCarousel({
   banners,
@@ -187,11 +195,12 @@ const HEART_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><
 const MENU_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 12h8M8 15h5"/></svg>`;
 const ORDERS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.75h12a1.5 1.5 0 0 1 1.5 1.5v15L17 18l-3 2.25L11 18 8 20.25 4.5 18V5.25A1.5 1.5 0 0 1 6 3.75Z"/><path d="M8 8h8M8 11.5h8M8 15h4"/></svg>`;
 const ACCOUNT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>`;
+const OFFERS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 13.5 13.5 20.5a2.1 2.1 0 0 1-3 0L3.5 13.5v-10h10l7 7a2.1 2.1 0 0 1 0 3Z"/><circle cx="8" cy="8" r="1"/></svg>`;
 const PRICE_SORT_ASC_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h8M4 11h6M4 16h4M18 19V5m0 0-4 4m4-4 4 4"/></svg>`;
 const PRICE_SORT_DESC_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h8M4 11h6M4 16h4M18 5v14m0 0-4-4m4 4 4-4"/></svg>`;
 const PRICE_SORT_NEUTRAL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h8M4 11h6M4 16h4M18 8V5m0 0-3 3m3-3 3 3m-3 8v3m0 0-3-3m3 3 3-3"/></svg>`;
 
-type MobileNavId = "home" | "orders" | "notifications" | "wishlist" | "account";
+type MobileNavId = "home" | "orders" | "notifications" | "wishlist" | "account" | "offers";
 
 function MobileNavButton({
   id,
@@ -477,6 +486,8 @@ function AppContent() {
   const [config, setConfig] = useState<CustomerConfig | null>(null);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [homeBanners, setHomeBanners] = useState<HomeBanner[]>([]);
+  const [campaigns, setCampaigns] = useState<PromotionalCampaign[]>([]);
+  const [membership, setMembership] = useState<{ qualifyingOrders: number; qualifyingSpend: number; segments: string[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -536,6 +547,10 @@ function AppContent() {
   const [payment, setPayment] = useState<PaymentMethod>("pay_at_restaurant");
   const [checkoutAddress, setCheckoutAddress] = useState<string>("");
   const [deliveryInstructions, setDeliveryInstructions] = useState("");
+  const [scheduledOrder, setScheduledOrder] = useState(false);
+  const [scheduledAtLocal, setScheduledAtLocal] = useState("");
+  const [campaignCodeInput, setCampaignCodeInput] = useState("");
+  const [campaignValidation, setCampaignValidation] = useState<CampaignValidation | null>(null);
   const [transactionReference, setTransactionReference] = useState("");
   const [proofName, setProofName] = useState("");
   const [proofBase64, setProofBase64] = useState("");
@@ -690,6 +705,18 @@ function AppContent() {
     setUnreadNotifications(result.unreadCount || 0);
   }, []);
 
+  const loadCampaigns = useCallback(async () => {
+    if (user) {
+      const result = await api.customerPromotionalCampaigns();
+      setCampaigns(result.campaigns || []);
+      setMembership(result.membership);
+    } else {
+      const result = await api.promotionalCampaigns();
+      setCampaigns(result.campaigns || []);
+      setMembership(null);
+    }
+  }, [user?.id]);
+
   const loadProfile = useCallback(async () => {
     const profileResult = await api.profile();
     const profile = (profileResult as CustomerUser & { user?: CustomerUser }).user || profileResult;
@@ -709,6 +736,9 @@ function AppContent() {
       setUser(null);
       setAddresses([]);
       setOrders([]);
+      setCampaigns([]);
+      setMembership(null);
+      setCampaignValidation(null);
       setNotifications([]);
       setUnreadNotifications(0);
       setAuthMode("login");
@@ -717,6 +747,15 @@ function AppContent() {
     });
     return () => setApiAuthExpiredHandler(null);
   }, [setScreen]);
+
+  useEffect(() => {
+    if (screen !== "offers") return;
+    let active = true;
+    loadCampaigns().catch((loadError) => {
+      if (active) setError(errorText(loadError));
+    });
+    return () => { active = false; };
+  }, [screen, loadCampaigns]);
 
   useEffect(() => {
     let active = true;
@@ -872,14 +911,26 @@ function AppContent() {
     screen === "orders" || screen === "order" || screen === "orderConfirmed" ? "orders" :
     screen === "notifications" ? "notifications" :
     screen === "wishlist" ? "wishlist" :
+    screen === "offers" ? "offers" :
     screen === "account" ? "account" :
     null;
   const itemCount = cartItems.reduce((sum, entry) => sum + entry.quantity, 0);
+  const scheduledAtIso = scheduledOrder ? localScheduleToIso(scheduledAtLocal) : null;
+  const checkoutCampaignSignature = JSON.stringify({
+    code: campaignCodeInput.trim().toUpperCase(),
+    scheduledAt: scheduledAtIso,
+    fulfillmentType: fulfillment,
+    addressId: fulfillment === "delivery" ? checkoutAddress : null,
+    items: cartItems.map(({ item, quantity }) => ({ menuItemId: item.id, quantity })),
+  });
+  const appliedCampaignDiscount = campaignValidation?.signature === checkoutCampaignSignature
+    ? campaignValidation.discountAmount
+    : 0;
   const subtotal = cartItems.reduce(
     (sum, entry) => sum + (entry.item.available ? Number(entry.item.price) * entry.quantity : 0),
     0,
   );
-  const discount = subtotal * ((config?.fees?.discountPercent || 0) / 100);
+  const discount = appliedCampaignDiscount || subtotal * ((config?.fees?.discountPercent || 0) / 100);
   const tax = (subtotal - discount) * ((config?.fees?.taxRate || 0) / 100);
   const deliveryFee = fulfillment === "delivery" ? Number(config?.fees?.deliveryCharge || 0) : 0;
   const total = subtotal - discount + tax + deliveryFee;
@@ -1237,6 +1288,12 @@ function AppContent() {
         throw new Error("Remove unavailable items from your bag before checkout.");
       }
       if (cartItems.length > 50) throw new Error("An order can contain up to 50 different menu items.");
+      if (scheduledOrder && (!scheduledAtIso || new Date(scheduledAtIso) <= new Date())) {
+        throw new Error("Choose a future date and time for your scheduled order.");
+      }
+      if (campaignCodeInput.trim() && campaignValidation?.signature !== checkoutCampaignSignature) {
+        throw new Error("Validate your offer code again before placing this order.");
+      }
       if (fulfillment === "delivery" && !config.deliveryEnabled) throw new Error("Delivery is currently unavailable.");
       if (fulfillment === "pickup" && !config.pickupEnabled) throw new Error("Pickup is currently unavailable.");
       if (fulfillment === "delivery" && !checkoutAddress) throw new Error("Choose a saved delivery address.");
@@ -1255,6 +1312,10 @@ function AppContent() {
         paymentMethod: payment,
         addressId: addressId ?? null,
         deliveryInstructions: fulfillment === "delivery" ? deliveryInstructions.trim() : "",
+        scheduledAt: scheduledOrder ? scheduledAtIso : null,
+        campaignCode: campaignValidation?.signature === checkoutCampaignSignature
+          ? campaignValidation.code
+          : null,
         items,
       });
       if (!checkoutAttempt.current || checkoutAttempt.current.signature !== signature) {
@@ -1267,11 +1328,16 @@ function AppContent() {
         ...(fulfillment === "delivery" && deliveryInstructions.trim()
           ? { deliveryInstructions: deliveryInstructions.trim() }
           : {}),
+        ...(scheduledOrder ? { scheduledAt: scheduledAtIso } : {}),
+        ...(campaignValidation?.signature === checkoutCampaignSignature
+          ? { campaignCode: campaignValidation.code }
+          : {}),
         items,
         idempotencyKey: checkoutAttempt.current.key,
       });
       setSelectedOrder(result.order);
       setCart({});
+      setCampaignValidation(null);
       checkoutAttempt.current = null;
       setScreen("orderConfirmed");
       setNotice(
@@ -1279,6 +1345,29 @@ function AppContent() {
           ? "Order placed. Payment is pending until the team confirms your UPI payment."
           : "Your order has been placed.",
       );
+    });
+
+  const validateCampaignCode = () =>
+    run(async () => {
+      if (!user) throw new Error("Sign in to use customer offers.");
+      if (!campaignCodeInput.trim()) throw new Error("Enter an offer code first.");
+      if (scheduledOrder && (!scheduledAtIso || new Date(scheduledAtIso) <= new Date())) {
+        throw new Error("Choose a future date and time before checking this offer.");
+      }
+      const result = await api.validatePromotionalCampaign({
+        code: campaignCodeInput.trim(),
+        scheduledAt: scheduledOrder ? scheduledAtIso : null,
+        fulfillmentType: fulfillment,
+        ...(fulfillment === "delivery" && checkoutAddress ? { addressId: checkoutAddress } : {}),
+        items: cartItems.map(({ item, quantity }) => ({ menuItemId: item.id, quantity })),
+      });
+      if (!result.eligible) throw new Error(result.reason || "This offer does not apply to your order.");
+      setCampaignValidation({
+        signature: checkoutCampaignSignature,
+        code: result.code,
+        discountAmount: result.discountAmount,
+      });
+      setNotice(`Offer applied. You save ${money(result.discountAmount)}.`);
     });
 
   const openCheckout = () => {
@@ -1409,6 +1498,13 @@ function AppContent() {
         setScreen("notifications");
         return;
       }
+      if (id === "offers") {
+        void run(async () => {
+          await loadCampaigns();
+          setScreen("offers");
+        });
+        return;
+      }
       void run(async () => {
         await loadNotifications();
         setScreen("notifications");
@@ -1473,6 +1569,106 @@ function AppContent() {
       </View>
     ) : null;
 
+  const collectCampaign = (campaign: PromotionalCampaign) =>
+    run(async () => {
+      if (!user) {
+        setAuthMode("login");
+        setScreen("account");
+        throw new Error("Sign in to collect this offer.");
+      }
+      await api.collectPromotionalCampaign(campaign.id);
+      await loadCampaigns();
+      setNotice(`${campaign.code} has been added to your coupons.`);
+    });
+
+  const renderOffers = () => {
+    const now = Date.now();
+    const upcoming = campaigns.filter((campaign) =>
+      campaign.status === "scheduled" || new Date(campaign.starts_at).getTime() > now);
+    const active = campaigns.filter((campaign) =>
+      campaign.status === "active" && new Date(campaign.starts_at).getTime() <= now);
+    const paused = campaigns.filter((campaign) => campaign.status === "paused");
+    const sections = [
+      { title: "Available now", items: active },
+      { title: "Coming soon", items: upcoming },
+      { title: "Temporarily unavailable", items: paused },
+    ].filter((section) => section.items.length);
+    return (
+      <View style={styles.contentPanel}>
+        <SectionTitle
+          title="Offers & rewards"
+          subtitle="Personalised offers, weekly specials and pre-order rewards, all verified at checkout."
+        />
+        {membership ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Your monthly progress</Text>
+            <Text style={styles.stateText}>
+              {membership.qualifyingOrders} completed orders · {money(membership.qualifyingSpend)} qualifying spend
+            </Text>
+          </View>
+        ) : null}
+        {!sections.length ? (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyTitle}>No offers available right now</Text>
+            <Text style={styles.stateText}>Check back soon for new Surya Food Hub offers.</Text>
+          </View>
+        ) : sections.map((section) => (
+          <View key={section.title} style={styles.card}>
+            <Text style={styles.cardTitle}>{section.title}</Text>
+            {section.items.map((campaign) => {
+              const config = campaign.configuration;
+              const discountLabel = config.discountType === "fixed"
+                ? `${money(Number(config.discountValue || 0))} off`
+                : `${Number(config.discountValue || 0)}% off`;
+              const expiry = new Date(campaign.ends_at).toLocaleString();
+              return (
+                <View key={campaign.id} style={[styles.cartLine, styles.borderTop]}>
+                  <View style={styles.cartItemCopy}>
+                    <Text style={styles.productName}>{campaign.name}</Text>
+                    <Text style={styles.productDescription}>{campaign.description || discountLabel}</Text>
+                    <Text style={styles.productDescription}>
+                      {campaign.code} · {discountLabel} · expires {expiry}
+                    </Text>
+                    {campaign.pause_reason ? (
+                      <Text style={styles.unavailableLabel}>Paused: {campaign.pause_reason}</Text>
+                    ) : null}
+                    {config.minimumOrderAmount ? (
+                      <Text style={styles.productDescription}>Minimum order {money(config.minimumOrderAmount)}</Text>
+                    ) : null}
+                    {config.menuItemIds?.length || config.categoryIds?.length ? (
+                      <Text style={styles.productDescription}>Applies to selected menu items or categories.</Text>
+                    ) : null}
+                    {campaign.campaign_type === "preorder" ? (
+                      <Text style={styles.productDescription}>
+                        Pre-order only · book {config.minAdvanceBookingHours || 0}+ hours ahead
+                      </Text>
+                    ) : null}
+                    {campaign.status === "scheduled" ? (
+                      <Text style={styles.inlineLink}>Starts {new Date(campaign.starts_at).toLocaleString()}</Text>
+                    ) : null}
+                  </View>
+                  {campaign.status === "active" ? (
+                    campaign.is_collected ? (
+                      <Text style={styles.inlineLink}>Collected</Text>
+                    ) : (
+                      <Button
+                        label={busy ? "Please wait…" : user ? "Collect" : "Sign in to collect"}
+                        compact
+                        disabled={busy}
+                        onPress={() => void collectCampaign(campaign)}
+                      />
+                    )
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        ))}
+        <Button label="Browse menu" kind="secondary" onPress={() => setScreen("home")} />
+      </View>
+    );
+  };
+
   const renderHeader = () => (
     <View style={styles.header}>
       <View style={[styles.headerInner, compact && styles.headerCompact, narrow && styles.headerNarrow]}>
@@ -1503,6 +1699,7 @@ function AppContent() {
         ) : <View style={styles.navigation}>
           {[
             ["home", "Menu"],
+            ["offers", "Offers & rewards"],
             ["orders", "My orders"],
             ["notifications", "Notifications"],
             ["wishlist", "Wishlist"],
@@ -1547,6 +1744,7 @@ function AppContent() {
     <View style={styles.mobileNavigation}>
       {[
         { id: "home" as const, label: "Menu", icon: MENU_SVG },
+        { id: "offers" as const, label: "Offers", icon: OFFERS_SVG },
         { id: "orders" as const, label: "Orders", icon: ORDERS_SVG },
         { id: "notifications" as const, label: "Notifications", icon: BELL_SVG },
         { id: "wishlist" as const, label: "Wishlist", icon: HEART_SVG },
@@ -1619,8 +1817,9 @@ function AppContent() {
               onPress={() => {
                 setCategoryFilter("all");
                 setFoodTypeFilter("all");
+                if (title === "Offers") setScreen("offers");
                 if (title === "Under 99") setSortBy("priceLow");
-                else setSortBy("recommended");
+                else if (title !== "Offers") setSortBy("recommended");
               }}
               style={styles.premiumOfferItem}
             >
@@ -2223,6 +2422,75 @@ function AppContent() {
                   placeholder="Gate code, landmark, or where to leave the order"
                 />
               ) : null}
+              <View style={styles.preorderPanel}>
+                <Text style={styles.cardTitle}>Order timing</Text>
+                <View style={styles.choiceRow}>
+                  <Choice
+                    label="Order now"
+                    detail="Prepare as soon as possible"
+                    selected={!scheduledOrder}
+                    onPress={() => {
+                      setScheduledOrder(false);
+                      setScheduledAtLocal("");
+                    }}
+                  />
+                  <Choice
+                    label="Schedule ahead"
+                    detail="Choose a future date and time"
+                    selected={scheduledOrder}
+                    onPress={() => setScheduledOrder(true)}
+                  />
+                </View>
+                {scheduledOrder ? (
+                  <>
+                    <Field
+                      label="Scheduled date and time"
+                      value={scheduledAtLocal}
+                      onChangeText={setScheduledAtLocal}
+                      placeholder="YYYY-MM-DDTHH:mm (your local time)"
+                    />
+                    <Text style={styles.choiceDetail}>
+                      Book your order in advance and enjoy exclusive Surya Food Hub pre-order offers!
+                    </Text>
+                  </>
+                ) : null}
+              </View>
+              <View style={styles.couponPanel}>
+                <Text style={styles.cardTitle}>Offer code</Text>
+                <Field
+                  label="Coupon code"
+                  value={campaignCodeInput}
+                  onChangeText={(value) => {
+                    setCampaignCodeInput(value.toUpperCase());
+                    setCampaignValidation(null);
+                  }}
+                  placeholder="Enter a coupon code"
+                  maxLength={48}
+                />
+                <View style={styles.inlineActions}>
+                  <Button
+                    label={busy ? "Checking…" : "Validate offer"}
+                    compact
+                    onPress={validateCampaignCode}
+                    disabled={busy || !user}
+                  />
+                  <Button
+                    label="Browse offers"
+                    kind="secondary"
+                    compact
+                    onPress={() => navigateSection("offers")}
+                    disabled={busy}
+                  />
+                </View>
+                {campaignValidation?.signature === checkoutCampaignSignature ? (
+                  <Text style={styles.inlineLink}>
+                    {campaignValidation.code} applied · save {money(campaignValidation.discountAmount)}
+                  </Text>
+                ) : null}
+                {!scheduledOrder && campaigns.some((offer) => offer.campaign_type === "preorder") ? (
+                  <Text style={styles.choiceDetail}>Pre-order offers are available only for future scheduled orders.</Text>
+                ) : null}
+              </View>
               <Text style={[styles.cardTitle, styles.paymentTitle]}>Payment method</Text>
               <View style={styles.paymentOptions}>
                 {fulfillment === "pickup" && config?.paymentMethods.payAtRestaurant ? <Choice label="At the restaurant" detail="Pay when you collect" selected={payment === "pay_at_restaurant"} onPress={() => setPayment("pay_at_restaurant")} /> : null}
@@ -2254,7 +2522,7 @@ function AppContent() {
           <View style={[styles.summaryCard, wide && styles.summaryCardWide]}>
             <Text style={styles.cardTitle}>Order summary</Text>
             <SummaryLine label="Subtotal" value={money(subtotal)} />
-            {discount > 0 ? <SummaryLine label={`Discount (${config?.fees.discountPercent}%)`} value={`−${money(discount)}`} /> : null}
+            {discount > 0 ? <SummaryLine label={appliedCampaignDiscount ? `Offer${campaignValidation?.code ? ` (${campaignValidation.code})` : ""}` : `Discount (${config?.fees.discountPercent}%)`} value={`−${money(discount)}`} /> : null}
             <SummaryLine label={`Tax${config?.fees.taxRate ? ` (${config.fees.taxRate}%)` : ""}`} value={money(tax)} />
             {fulfillment === "delivery" ? <SummaryLine label="Delivery" value={money(deliveryFee)} /> : null}
             <View style={[styles.summaryRow, styles.summaryTotal]}><Text style={styles.totalLabel}>Total</Text><Text style={styles.totalValue}>{money(total)}</Text></View>
@@ -2850,6 +3118,7 @@ function AppContent() {
         <Animated.View style={[styles.appShell, wide && styles.appShellWide, compact && styles.appShellCompact, narrow && styles.appShellNarrow, { opacity: screenTransition }]}>
           {renderErrors()}
           {screen === "home" ? renderMenu() : null}
+          {screen === "offers" ? renderOffers() : null}
           {screen === "item" ? renderItemDetails() : null}
           {screen === "cart" ? renderCart() : null}
           {screen === "account" ? renderAccount() : null}
