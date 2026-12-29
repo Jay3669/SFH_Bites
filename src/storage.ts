@@ -4,6 +4,7 @@ import * as SecureStore from "expo-secure-store";
 import type { MenuItem } from "./api";
 
 const TOKEN_KEY = "sfh_customer_token";
+const REFRESH_TOKEN_KEY = "sfh_customer_refresh_token";
 const CART_KEY = "sfh_customer_cart";
 const WISHLIST_KEY = "sfh_customer_wishlist";
 
@@ -102,4 +103,24 @@ export async function saveToken(token: string): Promise<void> {
 export async function clearToken(): Promise<void> {
   if (Platform.OS === "web") await AsyncStorage.removeItem(TOKEN_KEY);
   else await SecureStore.deleteItemAsync(TOKEN_KEY);
+}
+
+export async function readRefreshToken(): Promise<string | null> {
+  try {
+    return Platform.OS === "web"
+      ? await AsyncStorage.getItem(REFRESH_TOKEN_KEY)
+      : await SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveRefreshToken(token: string): Promise<void> {
+  if (Platform.OS === "web") await AsyncStorage.setItem(REFRESH_TOKEN_KEY, token);
+  else await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token);
+}
+
+export async function clearRefreshToken(): Promise<void> {
+  if (Platform.OS === "web") await AsyncStorage.removeItem(REFRESH_TOKEN_KEY);
+  else await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
 }

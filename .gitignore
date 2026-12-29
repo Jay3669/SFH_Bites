@@ -2,6 +2,8 @@ node_modules/
 .expo/
 dist/
 web-build/
+.apk-version
+releases/*.apk
 *.log
 .env*
 !.env.example

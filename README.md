@@ -45,6 +45,8 @@ npm run web:build
 
 `web:build` exports the web app to `dist/`. For store-ready native builds, configure EAS Build and use `eas build --platform android` or `eas build --platform ios`.
 
+Capacitor mobile builds enable Capacitor's native HTTP-backed `fetch` to make API requests from the app without relying on WebView CORS headers. Browser-based web builds still require the API server to allow their origin.
+
 ## App capabilities
 
 - Guest menu browsing, category filters, search across dish descriptions and categories, and item details

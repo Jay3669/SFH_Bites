@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   BackHandler,
   Image,
   Modal,
@@ -28,14 +29,18 @@ import {
   api,
   ApiError,
   CustomerConfig,
+  HomeBanner,
   CustomerNotification,
   CustomerOrder,
   CustomerUser,
   MenuCategory,
   MenuItem,
+  getApiBaseUrl,
+  setApiAuthExpiredHandler,
+  setApiRefreshToken,
   setApiToken,
 } from "./src/api";
-import { clearCart, clearToken, clearWishlist, readCart, readToken, readWishlist, saveCart, saveToken, saveWishlist } from "./src/storage";
+import { clearCart, clearRefreshToken, clearToken, clearWishlist, readCart, readRefreshToken, readToken, readWishlist, saveCart, saveRefreshToken, saveToken, saveWishlist } from "./src/storage";
 
 type Screen = "home" | "cart" | "account" | "orders" | "order" | "item" | "notifications" | "orderConfirmed" | "wishlist";
 type FoodTypeFilter = "all" | "veg" | "nonVeg";
@@ -43,6 +48,115 @@ const SCREENS: Screen[] = ["home", "cart", "account", "orders", "order", "item",
 const MAX_ITEM_QUANTITY = 5;
 type Cart = Record<string, { item: MenuItem; quantity: number }>;
 type PaymentMethod = "pay_at_restaurant" | "cash_on_delivery" | "upi";
+
+function HomeBannerCarousel({
+  banners,
+  compact,
+  narrow,
+  medium,
+  windowWidth,
+  onExploreMenu,
+}: {
+  banners: HomeBanner[];
+  compact: boolean;
+  narrow: boolean;
+  medium: boolean;
+  windowWidth: number;
+  onExploreMenu: () => void;
+}) {
+  const scrollRef = useRef<ScrollView>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const horizontalPadding = windowWidth < 380 ? 28 : windowWidth < 620 ? 36 : windowWidth < 900 ? 48 : 68;
+  const bannerWidth = Math.max(0, Math.min(windowWidth - horizontalPadding, 1172));
+  const bannerHeight = compact
+    ? Math.max(150, Math.min(205, bannerWidth * 0.53))
+    : Math.max(240, Math.min(490, bannerWidth * 0.425));
+  const slides = banners.length
+    ? banners.map((banner) => ({ ...banner, isDefault: false as const }))
+    : [{ id: "default-home-banner", isDefault: true as const }];
+
+  useEffect(() => {
+    setActiveIndex(0);
+    scrollRef.current?.scrollTo({ x: 0, animated: false });
+  }, [banners, bannerWidth]);
+
+  useEffect(() => {
+    if (slides.length < 2 || bannerWidth <= 0) return;
+    const timer = setInterval(() => {
+      setActiveIndex((current) => {
+        const next = (current + 1) % slides.length;
+        scrollRef.current?.scrollTo({ x: next * bannerWidth, animated: true });
+        return next;
+      });
+    }, 5500);
+    return () => clearInterval(timer);
+  }, [slides.length, bannerWidth]);
+
+  if (!slides.length) return null;
+
+  return (
+    <View style={styles.homeBannerCarousel}>
+      <ScrollView
+        ref={scrollRef}
+        horizontal
+        pagingEnabled
+        snapToInterval={bannerWidth}
+        decelerationRate="fast"
+        disableIntervalMomentum
+        showsHorizontalScrollIndicator={false}
+        onMomentumScrollEnd={(event) => {
+          if (bannerWidth > 0) setActiveIndex(Math.round(event.nativeEvent.contentOffset.x / bannerWidth));
+        }}
+        style={{ width: bannerWidth }}
+      >
+        {slides.map((slide) => (
+          <View key={slide.id} style={{ width: bannerWidth, height: bannerHeight }}>
+            {slide.isDefault ? (
+              <View style={[styles.homeBannerDefaultSlide, { height: bannerHeight, padding: compact ? 19 : 38 }]}>
+                <View style={[styles.heroCopy, compact && styles.heroCopyCompact]}>
+                  <Text style={[styles.eyebrow, compact && styles.bannerEyebrowCompact]}>A LITTLE JOY, SERVED FRESH</Text>
+                  <Text style={[styles.heroTitle, compact && styles.bannerTitleCompact]}>Comfort food,{ "\n" }made for sharing.</Text>
+                  {!narrow && <Text style={[styles.heroSubtitle, compact && styles.bannerSubtitleCompact]}>Find your favourites and bring something delicious to the table.</Text>}
+                  <Button label="Explore the menu  ↓" onPress={onExploreMenu} compact />
+                </View>
+                {!compact ? <View style={[styles.heroArt, medium && styles.heroArtMedium]}>
+                  <Image source={LOCAL_LOGO} style={styles.heroLogo} resizeMode="contain" />
+                  <Text style={styles.heroArtCaption}>Made fresh. Loved always.</Text>
+                </View> : null}
+              </View>
+            ) : (
+              <Image
+                accessibilityLabel={slide.altText || slide.title}
+                source={{
+                  uri: `${getApiBaseUrl()}${compact && slide.mobileImageUrl ? slide.mobileImageUrl : slide.imageUrl}`,
+                }}
+                style={styles.homeBannerImage}
+                resizeMode="cover"
+              />
+            )}
+          </View>
+        ))}
+      </ScrollView>
+      {slides.length > 1 ? (
+        <View style={styles.homeBannerDots} accessibilityLabel="Home banner slides">
+          {slides.map((slide, index) => (
+            <Pressable
+              key={`banner-dot-${slide.id}`}
+              accessibilityRole="button"
+              accessibilityLabel={`Show banner ${index + 1} of ${slides.length}`}
+              accessibilityState={{ selected: activeIndex === index }}
+              onPress={() => {
+                setActiveIndex(index);
+                scrollRef.current?.scrollTo({ x: index * bannerWidth, animated: true });
+              }}
+              style={[styles.homeBannerDot, activeIndex === index && styles.homeBannerDotActive]}
+            />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 function matchesFoodTypeFilter(foodType: MenuItem["foodType"], filter: FoodTypeFilter) {
   if (filter === "all") return true;
@@ -70,6 +184,76 @@ const SHOW_PASSWORD_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
 const HIDE_PASSWORD_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="M876.8 156.8c0-9.6-3.2-16-9.6-22.4-6.4-6.4-12.8-9.6-22.4-9.6-9.6 0-16 3.2-22.4 9.6L736 220.8c-64-32-137.6-51.2-224-60.8-160 16-288 73.6-377.6 176C44.8 438.4 0 496 0 512s48 73.6 134.4 176c22.4 25.6 44.8 48 73.6 67.2l-86.4 89.6c-6.4 6.4-9.6 12.8-9.6 22.4 0 9.6 3.2 16 9.6 22.4 6.4 6.4 12.8 9.6 22.4 9.6 9.6 0 16-3.2 22.4-9.6l704-710.4c3.2-6.4 6.4-12.8 6.4-22.4Zm-646.4 528c-76.8-70.4-128-128-153.6-172.8 28.8-48 80-105.6 153.6-172.8C304 272 400 230.4 512 224c64 3.2 124.8 19.2 176 44.8l-54.4 54.4C598.4 300.8 560 288 512 288c-64 0-115.2 22.4-160 64s-64 96-64 160c0 48 12.8 89.6 35.2 124.8L256 707.2c-9.6-6.4-19.2-16-25.6-22.4Zm140.8-96c-12.8-22.4-19.2-48-19.2-76.8 0-44.8 16-83.2 48-112 32-28.8 67.2-48 112-48 28.8 0 54.4 6.4 73.6 19.2L371.2 588.8ZM889.599 336c-12.8-16-28.8-28.8-41.6-41.6l-48 48c73.6 67.2 124.8 124.8 150.4 169.6-28.8 48-80 105.6-153.6 172.8-73.6 67.2-172.8 108.8-284.8 115.2-51.2-3.2-99.2-12.8-140.8-28.8l-48 48c57.6 22.4 118.4 38.4 188.8 44.8 160-16 288-73.6 377.6-176C979.199 585.6 1024 528 1024 512s-48.001-73.6-134.401-176Z" fill="#000000"/><path d="M511.998 672c-12.8 0-25.6-3.2-38.4-6.4l-51.2 51.2c28.8 12.8 57.6 19.2 89.6 19.2 64 0 115.2-22.4 160-64 41.6-41.6 64-96 64-160 0-32-6.4-64-19.2-89.6l-51.2 51.2c3.2 12.8 6.4 25.6 6.4 38.4 0 44.8-16 83.2-48 112-32 28.8-67.2 48-112 48Z" fill="#000000"/></svg>`;
 const BELL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-5.5-1.7-2V9a5.3 5.3 0 0 0-4.3-5.2V3a1 1 0 1 0-2 0v.8A5.3 5.3 0 0 0 6.7 9v5.5l-1.7 2A1.25 1.25 0 0 0 6 18.5h12a1.25 1.25 0 0 0 .97-2Z" fill="currentColor"/></svg>`;
 const HEART_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 21.1 10.55 19.8C5.4 15.15 2 12.08 2 8.32 2 5.25 4.42 2.9 7.5 2.9c1.74 0 3.41.81 4.5 2.08A6.04 6.04 0 0 1 16.5 2.9c3.08 0 5.5 2.35 5.5 5.42 0 3.76-3.4 6.83-8.55 11.48L12 21.1Z" fill="currentColor"/></svg>`;
+const MENU_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 12h8M8 15h5"/></svg>`;
+const ORDERS_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.75h12a1.5 1.5 0 0 1 1.5 1.5v15L17 18l-3 2.25L11 18 8 20.25 4.5 18V5.25A1.5 1.5 0 0 1 6 3.75Z"/><path d="M8 8h8M8 11.5h8M8 15h4"/></svg>`;
+const ACCOUNT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>`;
+const PRICE_SORT_ASC_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h8M4 11h6M4 16h4M18 19V5m0 0-4 4m4-4 4 4"/></svg>`;
+const PRICE_SORT_DESC_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h8M4 11h6M4 16h4M18 5v14m0 0-4-4m4 4 4-4"/></svg>`;
+const PRICE_SORT_NEUTRAL_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h8M4 11h6M4 16h4M18 8V5m0 0-3 3m3-3 3 3m-3 8v3m0 0-3-3m3 3 3-3"/></svg>`;
+
+type MobileNavId = "home" | "orders" | "notifications" | "wishlist" | "account";
+
+function MobileNavButton({
+  id,
+  label,
+  icon,
+  active,
+  unreadCount,
+  onPress,
+}: {
+  id: MobileNavId;
+  label: string;
+  icon: string;
+  active: boolean;
+  unreadCount: number;
+  onPress: () => void;
+}) {
+  const progress = useRef(new Animated.Value(active ? 1 : 0)).current;
+  useEffect(() => {
+    const animation = Animated.spring(progress, {
+      toValue: active ? 1 : 0,
+      speed: 22,
+      bounciness: 3,
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [active, progress]);
+
+  const accessibilityLabel = id === "notifications" && unreadCount
+    ? `Notifications, ${unreadCount} unread`
+    : label;
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ selected: active }}
+      onPress={onPress}
+      style={styles.mobileNavLink}
+    >
+      <View style={styles.mobileNavIconWrap}>
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.mobileNavActivePill,
+            {
+              opacity: progress,
+              transform: [{
+                scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.78, 1] }),
+              }],
+            },
+          ]}
+        />
+        <SvgXml xml={icon} width={21} height={21} color={active ? COLORS.paper : COLORS.muted} />
+        {id === "notifications" && unreadCount > 0 ? (
+          <Text style={styles.mobileNavBadge}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
+        ) : null}
+      </View>
+      <Text numberOfLines={1} style={[styles.mobileNavText, active && styles.mobileNavTextActive]}>{label}</Text>
+    </Pressable>
+  );
+}
 
 const money = (value?: number | string) =>
   `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -289,8 +473,10 @@ function AppContent() {
   const screenRef = useRef<Screen>("home");
   const screenHistoryRef = useRef<Screen[]>(["home"]);
   const screenHistoryIndexRef = useRef(0);
+  const screenTransition = useRef(new Animated.Value(1)).current;
   const [config, setConfig] = useState<CustomerConfig | null>(null);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
+  const [homeBanners, setHomeBanners] = useState<HomeBanner[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -364,6 +550,17 @@ function AppContent() {
   const webPullStartX = useRef<number | null>(null);
   const webPullDistanceRef = useRef(0);
 
+  useEffect(() => {
+    screenTransition.setValue(0.94);
+    const animation = Animated.timing(screenTransition, {
+      toValue: 1,
+      duration: 180,
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [screen, screenTransition]);
+
   const setScreen = (nextScreen: Screen) => {
     if (screenRef.current === nextScreen) return;
     const nextIndex = screenHistoryIndexRef.current + 1;
@@ -428,7 +625,11 @@ function AppContent() {
   }, [goBack]);
 
   const reloadMenu = useCallback(async (applyCheckoutDefaults = true) => {
-    const [configResult, menuResult] = await Promise.allSettled([api.config(), api.menu()]);
+    const [configResult, menuResult, bannersResult] = await Promise.allSettled([
+      api.config(),
+      api.menu(),
+      api.homeBanners(),
+    ]);
     if (configResult.status === "fulfilled") {
       setConfig(configResult.value);
       if (applyCheckoutDefaults) {
@@ -438,13 +639,33 @@ function AppContent() {
         setPayment(defaultPaymentMethod(configResult.value, nextFulfillment));
       }
     } else setError(errorText(configResult.reason));
+    let nextCategories: MenuCategory[] = [];
     if (menuResult.status === "fulfilled") {
-      const nextCategories = menuResult.value.categories || [];
+      nextCategories = menuResult.value.categories || [];
       setCategories(nextCategories);
-      return nextCategories;
-    }
-    setError(errorText(menuResult.reason));
-    return [];
+    } else setError(errorText(menuResult.reason));
+    if (bannersResult.status === "fulfilled") {
+      setHomeBanners(bannersResult.value.banners || []);
+    } else setError(errorText(bannersResult.reason));
+    return nextCategories;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const refreshBanners = async () => {
+      try {
+        const result = await api.homeBanners();
+        if (!active) return;
+        setHomeBanners(result.banners || []);
+      } catch (refreshError) {
+        if (active) setError(errorText(refreshError));
+      }
+    };
+    const timer = setInterval(() => void refreshBanners(), 60_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, []);
 
   const loadAddresses = useCallback(async () => {
@@ -484,6 +705,20 @@ function AppContent() {
   }, [loadAddresses]);
 
   useEffect(() => {
+    setApiAuthExpiredHandler(() => {
+      setUser(null);
+      setAddresses([]);
+      setOrders([]);
+      setNotifications([]);
+      setUnreadNotifications(0);
+      setAuthMode("login");
+      setScreen("account");
+      setError("Your session expired. Please sign in again.");
+    });
+    return () => setApiAuthExpiredHandler(null);
+  }, [setScreen]);
+
+  useEffect(() => {
     let active = true;
     (async () => {
       setLoading(true);
@@ -507,6 +742,8 @@ function AppContent() {
         if (active) setWishlist(new Set());
       }
       const savedToken = await readToken();
+      const savedRefreshToken = await readRefreshToken();
+      setApiRefreshToken(savedRefreshToken);
       if (savedToken) {
         setApiToken(savedToken);
         try {
@@ -555,7 +792,9 @@ function AppContent() {
           if (active) setError(errorText(loadError));
           if (loadError instanceof ApiError && [401, 403].includes(loadError.statusCode || 0)) {
             await clearToken();
+            await clearRefreshToken();
             setApiToken(null);
+            setApiRefreshToken(null);
           }
         }
       }
@@ -628,6 +867,13 @@ function AppContent() {
   }, [user?.id, loadNotifications, loadOrders, screen, selectedOrder?.id]);
 
   const cartItems = Object.values(cart);
+  const activeMobileTab: MobileNavId | null =
+    screen === "home" || screen === "item" ? "home" :
+    screen === "orders" || screen === "order" || screen === "orderConfirmed" ? "orders" :
+    screen === "notifications" ? "notifications" :
+    screen === "wishlist" ? "wishlist" :
+    screen === "account" ? "account" :
+    null;
   const itemCount = cartItems.reduce((sum, entry) => sum + entry.quantity, 0);
   const subtotal = cartItems.reduce(
     (sum, entry) => sum + (entry.item.available ? Number(entry.item.price) * entry.quantity : 0),
@@ -764,7 +1010,9 @@ function AppContent() {
             })
           : await api.login({ identifier: email, password: authForm.password });
       await saveToken(result.token);
+      await saveRefreshToken(result.refreshToken);
       setApiToken(result.token);
+      setApiRefreshToken(result.refreshToken);
       setCartReady(false);
       setUser(result.user);
       if (result.user.id != null) {
@@ -823,7 +1071,9 @@ function AppContent() {
     run(async () => {
       const userId = user?.id == null ? undefined : String(user.id);
       await clearToken();
+      await clearRefreshToken();
       setApiToken(null);
+      setApiRefreshToken(null);
       setUser(null);
       setAuthMode("login");
       setAddresses([]);
@@ -1290,40 +1540,30 @@ function AppContent() {
           </Pressable>
         </View>}
       </View>
-      {compact ? (
-        <View style={styles.mobileNavigation}>
-          {[
-            ["home", "Menu"],
-            ["orders", "Orders"],
-            ["notifications", "Notifications"],
-            ["wishlist", "Wishlist"],
-            ["account", user ? "Account" : "Sign in"],
-          ].map(([id, label]) => (
-            <Pressable
-              key={id}
-              accessibilityRole="button"
-              accessibilityLabel={id === "notifications" ? `Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ""}` : undefined}
-              onPress={() => navigateSection(id)}
-              style={[styles.mobileNavLink, narrow && styles.mobileNavLinkNarrow, id === "notifications" && styles.mobileNotificationNavLink, screen === id && styles.navLinkActive]}
-            >
-              {id === "notifications" ? (
-                <View style={styles.mobileNotificationIconWrap}>
-                  <SvgXml xml={BELL_SVG} width={20} height={20} color={screen === id ? COLORS.green : COLORS.muted} />
-                  {unreadNotifications ? (
-                    <Text style={[styles.notificationBadge, styles.mobileNotificationBadge]}>
-                      {unreadNotifications > 99 ? "99+" : unreadNotifications}
-                    </Text>
-                  ) : null}
-                </View>
-              ) : (
-                <Text numberOfLines={1} style={[styles.navText, styles.mobileNavText, narrow && styles.mobileNavTextNarrow, screen === id && styles.navTextActive]}>{label}</Text>
-              )}
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
     </View>
   );
+
+  const renderMobileNavigation = () => compact ? (
+    <View style={styles.mobileNavigation}>
+      {[
+        { id: "home" as const, label: "Menu", icon: MENU_SVG },
+        { id: "orders" as const, label: "Orders", icon: ORDERS_SVG },
+        { id: "notifications" as const, label: "Notifications", icon: BELL_SVG },
+        { id: "wishlist" as const, label: "Wishlist", icon: HEART_SVG },
+        { id: "account" as const, label: user ? "Account" : "Sign in", icon: ACCOUNT_SVG },
+      ].map((item) => (
+        <MobileNavButton
+          key={item.id}
+          id={item.id}
+          label={item.label}
+          icon={item.icon}
+          active={activeMobileTab === item.id}
+          unreadCount={item.id === "notifications" ? unreadNotifications : 0}
+          onPress={() => navigateSection(item.id)}
+        />
+      ))}
+    </View>
+  ) : null;
 
   const renderFooter = () => (
     <View style={styles.footer}>
@@ -1357,18 +1597,14 @@ function AppContent() {
 
   const renderMenu = () => (
     <>
-      <View style={[styles.hero, compact && styles.heroCompact, medium && styles.heroMedium]}>
-        <View style={[styles.heroCopy, compact && styles.heroCopyCompact]}>
-          <Text style={styles.eyebrow}>A LITTLE JOY, SERVED FRESH</Text>
-          <Text style={[styles.heroTitle, compact && styles.heroTitleCompact]}>Comfort food,{ "\n" }made for sharing.</Text>
-          <Text style={styles.heroSubtitle}>Find your favourites and bring something delicious to the table.</Text>
-          <Button label="Explore the menu  ↓" onPress={() => { setCategoryFilter("all"); setFoodTypeFilter("all"); }} compact />
-        </View>
-        {!compact ? <View style={[styles.heroArt, medium && styles.heroArtMedium]}>
-          <Image source={LOCAL_LOGO} style={styles.heroLogo} resizeMode="contain" />
-          <Text style={styles.heroArtCaption}>Made fresh. Loved always.</Text>
-        </View> : null}
-      </View>
+      <HomeBannerCarousel
+        banners={homeBanners}
+        compact={compact}
+        narrow={narrow}
+        medium={medium}
+        windowWidth={width}
+        onExploreMenu={() => { setCategoryFilter("all"); setFoodTypeFilter("all"); }}
+      />
         <View style={styles.premiumOffers}>
           {[
             ["◉", "Combo Offers", "Save more"],
@@ -1471,15 +1707,49 @@ function AppContent() {
           </Pressable>
           <View style={styles.sortControl}>
             <Text style={styles.sortLabel}>Sort by:</Text>
-            {([
-              ["recommended", "Recommended"],
-              ["priceLow", "Price ↑"],
-              ["priceHigh", "Price ↓"],
-              ["name", "A–Z"],
-            ] as const).map(([value, label]) => (
+            {([["recommended", "Recommended"]] as const).map(([value, label]) => (
               <Pressable
                 key={value}
                 accessibilityRole="button"
+                accessibilityState={{ selected: sortBy === value }}
+                onPress={() => setSortBy(value)}
+                style={[styles.sortOption, sortBy === value && styles.sortOptionActive]}
+              >
+                <Text style={[styles.sortOptionText, sortBy === value && styles.sortOptionTextActive]}>{label}</Text>
+              </Pressable>
+            ))}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                sortBy === "priceLow"
+                  ? "Price sorted low to high"
+                  : sortBy === "priceHigh"
+                    ? "Price sorted high to low"
+                    : "Sort by price, low to high"
+              }
+              accessibilityHint="Activate to toggle price order."
+              accessibilityState={{ selected: sortBy === "priceLow" || sortBy === "priceHigh" }}
+              onPress={() => setSortBy((current) => current === "priceLow" ? "priceHigh" : "priceLow")}
+              style={[styles.sortPriceButton, (sortBy === "priceLow" || sortBy === "priceHigh") && styles.sortPriceButtonActive]}
+            >
+              <SvgXml
+                xml={
+                  sortBy === "priceLow"
+                    ? PRICE_SORT_ASC_SVG
+                    : sortBy === "priceHigh"
+                      ? PRICE_SORT_DESC_SVG
+                      : PRICE_SORT_NEUTRAL_SVG
+                }
+                width={19}
+                height={19}
+                color={sortBy === "priceLow" || sortBy === "priceHigh" ? COLORS.green : COLORS.muted}
+              />
+            </Pressable>
+            {([["name", "A–Z"]] as const).map(([value, label]) => (
+              <Pressable
+                key={value}
+                accessibilityRole="button"
+                accessibilityState={{ selected: sortBy === value }}
                 onPress={() => setSortBy(value)}
                 style={[styles.sortOption, sortBy === value && styles.sortOptionActive]}
               >
@@ -2577,7 +2847,7 @@ function AppContent() {
             </Text>
           </View>
         ) : null}
-        <View style={[styles.appShell, wide && styles.appShellWide, compact && styles.appShellCompact, narrow && styles.appShellNarrow]}>
+        <Animated.View style={[styles.appShell, wide && styles.appShellWide, compact && styles.appShellCompact, narrow && styles.appShellNarrow, { opacity: screenTransition }]}>
           {renderErrors()}
           {screen === "home" ? renderMenu() : null}
           {screen === "item" ? renderItemDetails() : null}
@@ -2588,7 +2858,7 @@ function AppContent() {
           {screen === "wishlist" ? renderWishlist() : null}
           {screen === "order" ? renderOrderDetail() : null}
           {screen === "orderConfirmed" ? renderOrderConfirmation() : null}
-        </View>
+        </Animated.View>
         {renderFooter()}
       </ScrollView>
       {screen !== "cart" && itemCount > 0 ? (
@@ -2602,6 +2872,7 @@ function AppContent() {
           <Text style={styles.cartActionLink}>Checkout ›</Text>
         </Pressable>
       ) : null}
+      {renderMobileNavigation()}
     </SafeAreaView>
   );
 }
@@ -2642,11 +2913,13 @@ const styles = StyleSheet.create({
   brandNameNarrow: { fontSize: 16 },
   brandTag: { color: COLORS.muted, fontSize: 11, marginTop: 3, letterSpacing: 0.2 },
   navigation: { flexDirection: "row", alignItems: "center", gap: 6 },
-  mobileNavigation: { flexDirection: "row", justifyContent: "space-around", borderTopWidth: 1, borderTopColor: COLORS.line, paddingHorizontal: 8, paddingVertical: 7 },
-  mobileNavLink: { flex: 1, minWidth: 0, alignItems: "center", paddingHorizontal: 6, paddingVertical: 8, borderRadius: 18 },
-  mobileNavLinkNarrow: { paddingHorizontal: 2 },
-  mobileNavText: { fontSize: 12 },
-  mobileNavTextNarrow: { fontSize: 10 },
+  mobileNavigation: { minHeight: 72, flexDirection: "row", alignItems: "center", justifyContent: "space-around", borderTopWidth: 1, borderTopColor: "#e9ece5", paddingHorizontal: 4, paddingTop: 5, paddingBottom: 5, backgroundColor: COLORS.paper, shadowColor: "#183c2c", shadowOpacity: 0.08, shadowRadius: 12, shadowOffset: { width: 0, height: -4 }, elevation: 12 },
+  mobileNavLink: { flex: 1, minWidth: 0, minHeight: 60, alignItems: "center", justifyContent: "center", paddingHorizontal: 1, paddingVertical: 3, borderRadius: 14, gap: 3 },
+  mobileNavIconWrap: { width: 48, height: 31, alignItems: "center", justifyContent: "center", position: "relative" },
+  mobileNavActivePill: { position: "absolute", width: 46, height: 30, borderRadius: 15, backgroundColor: COLORS.green },
+  mobileNavText: { maxWidth: "100%", color: COLORS.muted, fontSize: 10, fontWeight: "600", letterSpacing: -0.15 },
+  mobileNavTextActive: { color: COLORS.green, fontWeight: "800" },
+  mobileNavBadge: { position: "absolute", top: -3, right: 3, minWidth: 17, height: 17, paddingHorizontal: 4, borderRadius: 9, overflow: "hidden", backgroundColor: "#c84a3a", color: "#fff", textAlign: "center", fontWeight: "800", fontSize: 9, lineHeight: 17, borderWidth: 2, borderColor: COLORS.paper },
   navLink: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: 20 },
   notificationNavLink: { width: 42, height: 42, paddingHorizontal: 0, alignItems: "center", justifyContent: "center" },
   notificationIconWrap: { width: 28, height: 28, alignItems: "center", justifyContent: "center", position: "relative" },
@@ -2681,6 +2954,15 @@ const styles = StyleSheet.create({
   heroArtMedium: { width: 195, height: 195 },
   heroLogo: { width: 155, height: 155 },
   heroArtCaption: { color: COLORS.green, fontSize: 10, fontWeight: "700", marginTop: -6 },
+  homeBannerCarousel: { width: "100%", alignItems: "center", marginTop: 26, marginBottom: 36 },
+  homeBannerDefaultSlide: { width: "100%", borderRadius: 24, backgroundColor: "#f1eadc", flexDirection: "row", alignItems: "center", justifyContent: "space-between", overflow: "hidden" },
+  homeBannerImage: { width: "100%", height: "100%", borderRadius: 24, backgroundColor: "#f1eadc" },
+  bannerEyebrowCompact: { fontSize: 9, letterSpacing: 1.4, marginBottom: 8 },
+  bannerTitleCompact: { fontSize: 29, lineHeight: 33, letterSpacing: -1 },
+  bannerSubtitleCompact: { fontSize: 11, lineHeight: 16, marginTop: 6, marginBottom: 9 },
+  homeBannerDots: { flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 7, marginTop: 12, paddingVertical: 2 },
+  homeBannerDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#d4d8d1" },
+  homeBannerDotActive: { width: 20, backgroundColor: COLORS.green },
   premiumOffers: { flexDirection: "row", justifyContent: "space-around", alignItems: "flex-start", flexWrap: "wrap", gap: 10, marginBottom: 20 },
   premiumOfferItem: { width: 104, maxWidth: "18%", minWidth: 72, alignItems: "center", paddingVertical: 8 },
   premiumOfferIcon: { width: 58, height: 58, borderRadius: 29, backgroundColor: "#f6efe2", borderWidth: 1, borderColor: "#eadfc9", alignItems: "center", justifyContent: "center", marginBottom: 8 },
@@ -2746,6 +3028,8 @@ const styles = StyleSheet.create({
   sortOptionActive: { backgroundColor: COLORS.green },
   sortOptionText: { color: COLORS.muted, fontSize: 9, fontWeight: "700" },
   sortOptionTextActive: { color: "#fff" },
+  sortPriceButton: { width: 36, height: 36, alignItems: "center", justifyContent: "center", borderRadius: 11, backgroundColor: "#f2f0e9", borderWidth: 1, borderColor: "transparent" },
+  sortPriceButtonActive: { backgroundColor: "#edf4ee", borderColor: "#cbdccf" },
   clearSearch: { color: COLORS.green, fontWeight: "700", fontSize: 12, padding: 8 },
   filterHeading: { color: COLORS.muted, fontSize: 11, fontWeight: "800", marginBottom: 8, textTransform: "uppercase", letterSpacing: 0.8 },
   foodTypeFilterRow: { gap: 9, paddingBottom: 13, paddingRight: 14 },

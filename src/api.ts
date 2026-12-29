@@ -1,3 +1,5 @@
+import { clearRefreshToken, clearToken, saveRefreshToken, saveToken } from "./storage";
+
 export type FoodType = "VEG" | "NON_VEG" | "EGG" | string;
 
 export interface MenuItem {
@@ -115,6 +117,22 @@ export interface CustomerNotification {
   created_at: string;
 }
 
+export interface HomeBanner {
+  id: string;
+  title: string;
+  campaignType: "festival" | "offer" | "weekend" | "combo" | "new_offers" | "user_offers" | "custom";
+  customTypeLabel?: string | null;
+  altText?: string | null;
+  imageUrl: string;
+  mobileImageUrl?: string | null;
+  displayOrder: number;
+}
+
+export interface CustomerHomeBanners {
+  defaultBannerEnabled: boolean;
+  banners: HomeBanner[];
+}
+
 const BASE_URL = (
   process.env.EXPO_PUBLIC_API_URL || "https://sfh-api-yadp.onrender.com"
 ).replace(/\/+$/, "");
@@ -130,24 +148,45 @@ export class ApiError extends Error {
 }
 
 let token: string | null = null;
+let refreshToken: string | null = null;
+let refreshPromise: Promise<void> | null = null;
+let authExpiredHandler: (() => void) | null = null;
+
+const SESSION_EXPIRED_MESSAGE = "Your session expired. Please sign in again.";
 
 export function setApiToken(value: string | null) {
   token = value;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  if (!BASE_URL) {
-    throw new ApiError("The service URL is not configured. Set EXPO_PUBLIC_API_URL and restart the app.");
+export function setApiRefreshToken(value: string | null) {
+  refreshToken = value;
+}
+
+export function setApiAuthExpiredHandler(handler: (() => void) | null) {
+  authExpiredHandler = handler;
+}
+
+type ApiEnvelope<T> = {
+  success?: boolean;
+  statusCode?: number;
+  message?: string;
+  data?: T;
+};
+
+async function send<T>(
+  path: string,
+  options: RequestInit,
+  accessToken: string | null,
+): Promise<{ response: Response; payload: ApiEnvelope<T> }> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (options.body) headers["Content-Type"] = "application/json";
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  if (options.headers && !(options.headers instanceof Headers)) {
+    Object.assign(headers, options.headers);
   }
 
   let response: Response;
   try {
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (options.body) headers["Content-Type"] = "application/json";
-    if (token) headers.Authorization = `Bearer ${token}`;
-    if (options.headers && !(options.headers instanceof Headers)) {
-      Object.assign(headers, options.headers);
-    }
     response = await fetch(`${BASE_URL}${path}`, {
       ...options,
       headers,
@@ -156,12 +195,17 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw new ApiError("Could not reach Surya Food Hub. Check your connection and try again.");
   }
 
-  let payload: { success?: boolean; statusCode?: number; message?: string; data?: T };
+  let payload: ApiEnvelope<T>;
   try {
     payload = await response.json();
   } catch {
     throw new ApiError(`The server returned an unreadable response (${response.status}).`, response.status);
   }
+  return { response, payload };
+}
+
+function unwrap<T>(result: { response: Response; payload: ApiEnvelope<T> }): T {
+  const { response, payload } = result;
   if (!response.ok || payload.success === false) {
     throw new ApiError(payload.message || `Request failed (${response.status}).`, payload.statusCode ?? response.status);
   }
@@ -171,6 +215,75 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return payload.data as T;
 }
 
+async function expireSession() {
+  token = null;
+  refreshToken = null;
+  await Promise.all([clearToken(), clearRefreshToken()]);
+  authExpiredHandler?.();
+}
+
+async function refreshAccessToken(): Promise<void> {
+  if (!refreshToken) {
+    await expireSession();
+    throw new ApiError(SESSION_EXPIRED_MESSAGE, 401);
+  }
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      const result = await send<{ token: string; refreshToken: string }>(
+        "/api/auth/refresh",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refreshToken }),
+        },
+        null,
+      );
+      if (result.response.status === 401) {
+        await expireSession();
+        throw new ApiError(SESSION_EXPIRED_MESSAGE, 401);
+      }
+      const tokens = unwrap(result);
+      token = tokens.token;
+      refreshToken = tokens.refreshToken;
+      await Promise.all([saveToken(token), saveRefreshToken(refreshToken)]);
+    })();
+  }
+
+  const pendingRefresh = refreshPromise;
+  try {
+    await pendingRefresh;
+  } finally {
+    if (refreshPromise === pendingRefresh) refreshPromise = null;
+  }
+}
+
+function canRefreshFor(path: string) {
+  return ![
+    "/api/auth/login",
+    "/api/auth/register",
+    "/api/auth/customer/register",
+    "/api/auth/refresh",
+    "/api/auth/forgot-password",
+  ].includes(path);
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  if (!BASE_URL) {
+    throw new ApiError("The service URL is not configured. Set EXPO_PUBLIC_API_URL and restart the app.");
+  }
+
+  let result = await send<T>(path, options, token);
+  if (result.response.status === 401 && token && canRefreshFor(path)) {
+    await refreshAccessToken();
+    result = await send<T>(path, options, token);
+    if (result.response.status === 401) {
+      await expireSession();
+      throw new ApiError(SESSION_EXPIRED_MESSAGE, 401);
+    }
+  }
+  return unwrap(result);
+}
+
 const json = (method: string, body?: unknown): RequestInit => ({
   method,
   ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -178,6 +291,7 @@ const json = (method: string, body?: unknown): RequestInit => ({
 
 export const api = {
   config: () => request<CustomerConfig>("/api/customer/config"),
+  homeBanners: () => request<CustomerHomeBanners>("/api/customer/home-banners"),
   menu: () => request<{ categories: MenuCategory[] }>("/api/customer/menu"),
   register: (body: {
     first_name: string;
@@ -185,9 +299,9 @@ export const api = {
     email?: string;
     phone_number?: string;
     password: string;
-  }) => request<{ token: string; user: CustomerUser }>("/api/auth/customer/register", json("POST", body)),
+  }) => request<{ token: string; refreshToken: string; user: CustomerUser }>("/api/auth/customer/register", json("POST", body)),
   login: (body: { identifier: string; password: string }) =>
-    request<{ token: string; user: CustomerUser }>("/api/auth/login", json("POST", body)),
+    request<{ token: string; refreshToken: string; user: CustomerUser }>("/api/auth/login", json("POST", body)),
   profile: () => request<CustomerUser>("/api/customer/profile"),
   updateProfile: (body: {
     first_name: string;
