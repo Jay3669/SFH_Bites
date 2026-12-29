@@ -487,7 +487,7 @@ function AppContent() {
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [homeBanners, setHomeBanners] = useState<HomeBanner[]>([]);
   const [campaigns, setCampaigns] = useState<PromotionalCampaign[]>([]);
-  const [membership, setMembership] = useState<{ qualifyingOrders: number; qualifyingSpend: number; segments: string[] } | null>(null);
+  const [membership, setMembership] = useState<{ tier: string | null; qualifyingOrders: number; qualifyingSpend: number; segments: string[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -524,9 +524,10 @@ function AppContent() {
     last_name: "",
     email: "",
     phone_number: "",
+    birth_date: "",
     password: "",
   });
-  const [profileForm, setProfileForm] = useState({ first_name: "", last_name: "", email: "", phone_number: "" });
+  const [profileForm, setProfileForm] = useState({ first_name: "", last_name: "", email: "", phone_number: "", birth_date: "" });
   const [addressForm, setAddressForm] = useState({
     label: "",
     recipient_name: "",
@@ -726,6 +727,7 @@ function AppContent() {
       last_name: String(profile.last_name || ""),
       email: String(profile.email || ""),
       phone_number: String(profile.phone_number || ""),
+      birth_date: String(profile.birth_date || "").slice(0, 10),
     });
     await loadAddresses();
     return profile;
@@ -1057,6 +1059,7 @@ function AppContent() {
               last_name: authForm.last_name.trim() || null,
               ...(email ? { email } : {}),
               ...(phoneNumber ? { phone_number: phoneNumber } : {}),
+              birth_date: authForm.birth_date || null,
               password: authForm.password,
             })
           : await api.login({ identifier: email, password: authForm.password });
@@ -1107,6 +1110,7 @@ function AppContent() {
         last_name: String(result.user.last_name || ""),
         email: String(result.user.email || (authMode === "register" || email.includes("@") ? email : "")),
         phone_number: String(result.user.phone_number || phoneNumber || (authMode === "login" && !email.includes("@") ? email : "")),
+        birth_date: String(result.user.birth_date || "").slice(0, 10),
       });
       await loadAddresses();
       if (returnToCheckout) {
@@ -1151,6 +1155,7 @@ function AppContent() {
         last_name: profileForm.last_name.trim() || null,
         email: email || null,
         phone_number: phoneNumber || null,
+        birth_date: profileForm.birth_date || null,
       });
       const updated =
         (response as CustomerUser & { user?: CustomerUser; profile?: CustomerUser }).user ||
@@ -1498,16 +1503,16 @@ function AppContent() {
         setScreen("notifications");
         return;
       }
-      if (id === "offers") {
-        void run(async () => {
-          await loadCampaigns();
-          setScreen("offers");
-        });
-        return;
-      }
       void run(async () => {
         await loadNotifications();
         setScreen("notifications");
+      });
+      return;
+    }
+    if (id === "offers") {
+      void run(async () => {
+        await loadCampaigns();
+        setScreen("offers");
       });
       return;
     }
@@ -1602,6 +1607,7 @@ function AppContent() {
         {membership ? (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Your monthly progress</Text>
+            {membership.tier ? <Text style={styles.productName}>{membership.tier} member</Text> : null}
             <Text style={styles.stateText}>
               {membership.qualifyingOrders} completed orders · {money(membership.qualifyingSpend)} qualifying spend
             </Text>
@@ -1648,7 +1654,7 @@ function AppContent() {
                     ) : null}
                   </View>
                   {campaign.status === "active" ? (
-                    campaign.is_collected ? (
+                    (campaign.is_collected || campaign.isCollected) ? (
                       <Text style={styles.inlineLink}>Collected</Text>
                     ) : (
                       <Button
@@ -1740,7 +1746,7 @@ function AppContent() {
     </View>
   );
 
-  const renderMobileNavigation = () => compact ? (
+  const renderMobileNavigation = () => compact && user ? (
     <View style={styles.mobileNavigation}>
       {[
         { id: "home" as const, label: "Menu", icon: MENU_SVG },
@@ -2557,6 +2563,7 @@ function AppContent() {
             onChangeText={(v) => setAuthForm({ ...authForm, email: v })}
           />
           {authMode === "register" ? <Field label="Phone number" value={authForm.phone_number} keyboardType="phone-pad" onChangeText={(v) => setAuthForm({ ...authForm, phone_number: v })} /> : null}
+          {authMode === "register" ? <Field label="Birthday (optional, YYYY-MM-DD)" value={authForm.birth_date} onChangeText={(v) => setAuthForm({ ...authForm, birth_date: v })} placeholder="YYYY-MM-DD" /> : null}
           <Field label="Password" value={authForm.password} secureTextEntry allowPasswordToggle onChangeText={(v) => setAuthForm({ ...authForm, password: v })} />
           <Button label={busy ? "Please wait…" : authMode === "login" ? "Sign in" : "Create my account"} onPress={submitAuth} disabled={busy} />
           <Text style={styles.secureNote}>Your account helps us keep your orders and addresses together.</Text>
@@ -2574,6 +2581,7 @@ function AppContent() {
             </View>
             <Field label="Email" value={profileForm.email} keyboardType="email-address" onChangeText={(v) => setProfileForm({ ...profileForm, email: v })} />
             <Field label="Phone number" value={profileForm.phone_number} keyboardType="phone-pad" onChangeText={(v) => setProfileForm({ ...profileForm, phone_number: v })} />
+            <Field label="Birthday (optional, YYYY-MM-DD)" value={profileForm.birth_date} onChangeText={(v) => setProfileForm({ ...profileForm, birth_date: v })} placeholder="YYYY-MM-DD" />
             <Button label={busy ? "Saving…" : "Save changes"} onPress={saveProfile} disabled={busy} />
           </View>
           <View style={styles.card}>
@@ -3364,6 +3372,8 @@ const styles = StyleSheet.create({
   contentPanel: { paddingTop: 38, paddingBottom: 28 },
   card: { backgroundColor: COLORS.paper, borderRadius: 16, borderWidth: 1, borderColor: COLORS.line, padding: 22, marginBottom: 17 },
   cardTitle: { color: COLORS.text, fontSize: 16, fontWeight: "800", marginBottom: 16 },
+  preorderPanel: { borderTopWidth: 1, borderTopColor: COLORS.line, marginTop: 20, paddingTop: 18 },
+  couponPanel: { borderTopWidth: 1, borderTopColor: COLORS.line, marginTop: 20, paddingTop: 18 },
   checkoutColumns: { gap: 18 },
   checkoutColumnsWide: { flexDirection: "row", alignItems: "flex-start" },
   checkoutMain: { flex: 1 },

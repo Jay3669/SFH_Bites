@@ -57,6 +57,7 @@ export interface CustomerUser {
   name?: string;
   email?: string | null;
   phone_number?: string | null;
+  birth_date?: string | null;
   [key: string]: unknown;
 }
 
@@ -99,6 +100,8 @@ export interface CustomerOrder {
   discountAmount?: number;
   taxAmount?: number;
   deliveryCharge?: number;
+  deliveryDiscountAmount?: number;
+  welcomeOffer?: { id: string; name: string } | null;
   amountDue?: number;
   deliveryAddress?: Record<string, unknown> | null;
   createdAt?: string;
@@ -140,6 +143,7 @@ export interface PromotionalCampaign {
   timezone: string;
   pause_reason: string | null;
   is_collected?: boolean;
+  isCollected?: boolean;
   configuration: {
     weekdays?: number[];
     startTime?: string;
@@ -327,7 +331,7 @@ export const api = {
   customerPromotionalCampaigns: () =>
     request<{
       campaigns: PromotionalCampaign[];
-      membership: { qualifyingOrders: number; qualifyingSpend: number; segments: string[] };
+      membership: { tier: string | null; qualifyingOrders: number; qualifyingSpend: number; segments: string[] };
     }>("/api/promotions/customer"),
   collectPromotionalCampaign: (campaignId: PromotionalCampaign["id"]) =>
     request<{ campaignId: string; isCollected: boolean }>(
@@ -344,12 +348,34 @@ export const api = {
     "/api/promotions/customer/validate",
     json("POST", body),
   ),
+  validateWelcomeOffer: (body: {
+    campaignId?: string;
+    otherCampaignCode?: string;
+    scheduledAt?: string | null;
+    fulfillmentType: "pickup" | "delivery";
+    addressId?: Address["id"];
+    items: { menuItemId: MenuItem["id"]; quantity: number }[];
+  }) => request<{
+    eligible: boolean;
+    reason: string | null;
+    campaignId: string | null;
+    name: string | null;
+    discountAmount: number;
+    discountTarget: "order_subtotal" | "delivery_fee" | null;
+    allowWithGeneralDiscount: boolean;
+    message: string | null;
+  }>("/api/promotions/customer/welcome-offers/validate", json("POST", body)),
+  welcomeOffers: () => request<{
+    offers: Array<{ id: string; name: string; description: string; eligible: boolean; reason: string | null }>;
+    eligibility: { eligible: boolean; reason: string | null };
+  }>("/api/promotions/customer/welcome-offers"),
   menu: () => request<{ categories: MenuCategory[] }>("/api/customer/menu"),
   register: (body: {
     first_name: string;
     last_name?: string | null;
     email?: string;
     phone_number?: string;
+    birth_date?: string | null;
     password: string;
   }) => request<{ token: string; refreshToken: string; user: CustomerUser }>("/api/auth/customer/register", json("POST", body)),
   login: (body: { identifier: string; password: string }) =>
@@ -360,6 +386,7 @@ export const api = {
     last_name: string | null;
     email: string | null;
     phone_number: string | null;
+    birth_date?: string | null;
   }) =>
     request<CustomerUser>("/api/customer/profile", json("PUT", body)),
   addresses: () => request<{ addresses: Address[] }>("/api/customer/addresses"),
@@ -385,6 +412,8 @@ export const api = {
     deliveryInstructions?: string;
     scheduledAt?: string | null;
     campaignCode?: string;
+    welcomeCampaignId?: string;
+    welcomeCampaignId?: string;
     items: { menuItemId: MenuItem["id"]; quantity: number }[];
     idempotencyKey: string;
   }) => request<{ order: CustomerOrder }>("/api/customer/orders", json("POST", body)),
