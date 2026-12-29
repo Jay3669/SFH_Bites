@@ -24,6 +24,8 @@ import * as ImagePicker from "expo-image-picker";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import * as Location from "expo-location";
 import * as Clipboard from "expo-clipboard";
+import { App as CapacitorApp } from "@capacitor/app";
+import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import {
   Address,
   api,
@@ -50,6 +52,17 @@ const MAX_ITEM_QUANTITY = 5;
 type Cart = Record<string, { item: MenuItem; quantity: number }>;
 type PaymentMethod = "pay_at_restaurant" | "cash_on_delivery" | "upi";
 type CampaignValidation = { signature: string; discountAmount: number; code: string };
+type WelcomeOfferValidation = {
+  signature: string;
+  campaignId: string | null;
+  name: string | null;
+  discountAmount: number;
+  discountTarget: "order_subtotal" | "delivery_fee" | null;
+  allowWithGeneralDiscount: boolean;
+  eligible: boolean;
+  reason: string | null;
+  message: string | null;
+};
 
 function localScheduleToIso(value: string) {
   if (!value.trim()) return null;
@@ -552,6 +565,9 @@ function AppContent() {
   const [scheduledAtLocal, setScheduledAtLocal] = useState("");
   const [campaignCodeInput, setCampaignCodeInput] = useState("");
   const [campaignValidation, setCampaignValidation] = useState<CampaignValidation | null>(null);
+  const [welcomeOfferValidation, setWelcomeOfferValidation] = useState<WelcomeOfferValidation | null>(null);
+  const [welcomeOfferError, setWelcomeOfferError] = useState("");
+  const [welcomeOfferLoading, setWelcomeOfferLoading] = useState(false);
   const [transactionReference, setTransactionReference] = useState("");
   const [proofName, setProofName] = useState("");
   const [proofBase64, setProofBase64] = useState("");
@@ -638,6 +654,24 @@ function AppContent() {
     if (Platform.OS !== "android") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", goBack);
     return () => subscription.remove();
+  }, [goBack]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
+    let active = true;
+    let subscription: PluginListenerHandle | undefined;
+    void CapacitorApp.addListener("backButton", () => {
+      if (!goBack()) void CapacitorApp.exitApp();
+    }).then((listener) => {
+      if (active) subscription = listener;
+      else void listener.remove();
+    }).catch((listenerError: unknown) => {
+      console.error("Failed to register the Android back-button listener.", listenerError);
+    });
+    return () => {
+      active = false;
+      if (subscription) void subscription.remove();
+    };
   }, [goBack]);
 
   const reloadMenu = useCallback(async (applyCheckoutDefaults = true) => {
@@ -925,6 +959,56 @@ function AppContent() {
     addressId: fulfillment === "delivery" ? checkoutAddress : null,
     items: cartItems.map(({ item, quantity }) => ({ menuItemId: item.id, quantity })),
   });
+  const appliedCampaignCode = campaignValidation?.signature === checkoutCampaignSignature
+    ? campaignValidation.code
+    : null;
+  const checkoutWelcomeSignature = JSON.stringify({
+    fulfillmentType: fulfillment,
+    addressId: fulfillment === "delivery" ? checkoutAddress : null,
+    scheduledAt: scheduledAtIso,
+    otherCampaignCode: appliedCampaignCode,
+    items: cartItems.map(({ item, quantity }) => ({ menuItemId: item.id, quantity })),
+  });
+  useEffect(() => {
+    let active = true;
+    setWelcomeOfferValidation(null);
+    setWelcomeOfferError("");
+    setWelcomeOfferLoading(false);
+    if (
+      screen !== "cart" ||
+      !user ||
+      fulfillment !== "delivery" ||
+      !checkoutAddress ||
+      !cartItems.length ||
+      cartItems.some(({ item }) => !item.available)
+    ) {
+      return () => { active = false; };
+    }
+    setWelcomeOfferLoading(true);
+    void api.validateWelcomeOffer({
+      fulfillmentType: fulfillment,
+      addressId: checkoutAddress,
+      scheduledAt: scheduledOrder ? scheduledAtIso : null,
+      ...(appliedCampaignCode ? { otherCampaignCode: appliedCampaignCode } : {}),
+      items: cartItems.map(({ item, quantity }) => ({ menuItemId: item.id, quantity })),
+    }).then((result) => {
+      if (active) setWelcomeOfferValidation({ ...result, signature: checkoutWelcomeSignature });
+    }).catch((validationError) => {
+      if (active) setWelcomeOfferError(errorText(validationError));
+    }).finally(() => {
+      if (active) setWelcomeOfferLoading(false);
+    });
+    return () => { active = false; };
+  }, [
+    screen,
+    user?.id,
+    fulfillment,
+    checkoutAddress,
+    checkoutWelcomeSignature,
+    scheduledOrder,
+    scheduledAtIso,
+    appliedCampaignCode,
+  ]);
   const appliedCampaignDiscount = campaignValidation?.signature === checkoutCampaignSignature
     ? campaignValidation.discountAmount
     : 0;
@@ -932,10 +1016,27 @@ function AppContent() {
     (sum, entry) => sum + (entry.item.available ? Number(entry.item.price) * entry.quantity : 0),
     0,
   );
-  const discount = appliedCampaignDiscount || subtotal * ((config?.fees?.discountPercent || 0) / 100);
+  const generalDiscount = subtotal * ((config?.fees?.discountPercent || 0) / 100);
+  const currentWelcomeOffer = welcomeOfferValidation?.signature === checkoutWelcomeSignature &&
+    welcomeOfferValidation.eligible
+    ? welcomeOfferValidation
+    : null;
+  const welcomeSubtotalDiscount = currentWelcomeOffer?.discountTarget === "order_subtotal"
+    ? currentWelcomeOffer.discountAmount
+    : 0;
+  const discount = welcomeSubtotalDiscount > 0
+    ? appliedCampaignDiscount > 0
+      ? Math.min(subtotal, appliedCampaignDiscount + welcomeSubtotalDiscount)
+      : currentWelcomeOffer?.allowWithGeneralDiscount
+        ? Math.min(subtotal, generalDiscount + welcomeSubtotalDiscount)
+        : welcomeSubtotalDiscount
+    : appliedCampaignDiscount || generalDiscount;
   const tax = (subtotal - discount) * ((config?.fees?.taxRate || 0) / 100);
   const deliveryFee = fulfillment === "delivery" ? Number(config?.fees?.deliveryCharge || 0) : 0;
-  const total = subtotal - discount + tax + deliveryFee;
+  const welcomeDeliveryDiscount = currentWelcomeOffer?.discountTarget === "delivery_fee"
+    ? currentWelcomeOffer.discountAmount
+    : 0;
+  const total = subtotal - discount + tax + deliveryFee - welcomeDeliveryDiscount;
 
   const filteredItems = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -1299,6 +1400,12 @@ function AppContent() {
       if (campaignCodeInput.trim() && campaignValidation?.signature !== checkoutCampaignSignature) {
         throw new Error("Validate your offer code again before placing this order.");
       }
+      if (fulfillment === "delivery") {
+        if (welcomeOfferLoading || welcomeOfferValidation?.signature !== checkoutWelcomeSignature) {
+          throw new Error("Checking first-delivery offer eligibility. Please try again shortly.");
+        }
+        if (welcomeOfferError) throw new Error(welcomeOfferError);
+      }
       if (fulfillment === "delivery" && !config.deliveryEnabled) throw new Error("Delivery is currently unavailable.");
       if (fulfillment === "pickup" && !config.pickupEnabled) throw new Error("Pickup is currently unavailable.");
       if (fulfillment === "delivery" && !checkoutAddress) throw new Error("Choose a saved delivery address.");
@@ -1321,6 +1428,7 @@ function AppContent() {
         campaignCode: campaignValidation?.signature === checkoutCampaignSignature
           ? campaignValidation.code
           : null,
+        welcomeCampaignId: currentWelcomeOffer?.campaignId || null,
         items,
       });
       if (!checkoutAttempt.current || checkoutAttempt.current.signature !== signature) {
@@ -1337,12 +1445,16 @@ function AppContent() {
         ...(campaignValidation?.signature === checkoutCampaignSignature
           ? { campaignCode: campaignValidation.code }
           : {}),
+        ...(currentWelcomeOffer?.campaignId
+          ? { welcomeCampaignId: currentWelcomeOffer.campaignId }
+          : {}),
         items,
         idempotencyKey: checkoutAttempt.current.key,
       });
       setSelectedOrder(result.order);
       setCart({});
       setCampaignValidation(null);
+      setWelcomeOfferValidation(null);
       checkoutAttempt.current = null;
       setScreen("orderConfirmed");
       setNotice(
@@ -1623,7 +1735,10 @@ function AppContent() {
             <Text style={styles.cardTitle}>{section.title}</Text>
             {section.items.map((campaign) => {
               const config = campaign.configuration;
-              const discountLabel = config.discountType === "fixed"
+              const automaticWelcome = config.automaticApplication === true;
+              const discountLabel = config.discountTarget === "delivery_fee"
+                ? `Free delivery up to ${money(Number(config.maximumDiscount || config.discountValue || 0))}`
+                : config.discountType === "fixed"
                 ? `${money(Number(config.discountValue || 0))} off`
                 : `${Number(config.discountValue || 0)}% off`;
               const expiry = new Date(campaign.ends_at).toLocaleString();
@@ -1633,8 +1748,11 @@ function AppContent() {
                     <Text style={styles.productName}>{campaign.name}</Text>
                     <Text style={styles.productDescription}>{campaign.description || discountLabel}</Text>
                     <Text style={styles.productDescription}>
-                      {campaign.code} · {discountLabel} · expires {expiry}
+                      {automaticWelcome ? `Automatic welcome offer · ${discountLabel} · expires ${expiry}` : `${campaign.code} · ${discountLabel} · expires ${expiry}`}
                     </Text>
+                    {automaticWelcome && !user ? (
+                      <Text style={styles.productDescription}>Sign in and verify your account to check eligibility.</Text>
+                    ) : null}
                     {campaign.pause_reason ? (
                       <Text style={styles.unavailableLabel}>Paused: {campaign.pause_reason}</Text>
                     ) : null}
@@ -1654,7 +1772,9 @@ function AppContent() {
                     ) : null}
                   </View>
                   {campaign.status === "active" ? (
-                    (campaign.is_collected || campaign.isCollected) ? (
+                    automaticWelcome ? (
+                      <Button label="Order now" compact onPress={() => setScreen(itemCount ? "cart" : "home")} />
+                    ) : (campaign.is_collected || campaign.isCollected) ? (
                       <Text style={styles.inlineLink}>Collected</Text>
                     ) : (
                       <Button
@@ -2461,6 +2581,30 @@ function AppContent() {
                   </>
                 ) : null}
               </View>
+              <View style={styles.card}>
+                <Text style={styles.cardTitle}>First-order welcome offer</Text>
+                {!user ? (
+                  <Text style={styles.choiceDetail}>Sign in and verify your account to check new-customer eligibility.</Text>
+                ) : fulfillment !== "delivery" ? (
+                  <Text style={styles.choiceDetail}>First-delivery offers apply only to delivery orders.</Text>
+                ) : welcomeOfferLoading ? (
+                  <Text style={styles.choiceDetail}>Checking your first-delivery eligibility…</Text>
+                ) : welcomeOfferError ? (
+                  <Text style={styles.unavailableLabel}>{welcomeOfferError}</Text>
+                ) : welcomeOfferValidation?.signature === checkoutWelcomeSignature && welcomeOfferValidation.eligible ? (
+                  <>
+                    <Text style={styles.productName}>{welcomeOfferValidation.name || "First Delivery Free"}</Text>
+                    <Text style={styles.choiceDetail}>
+                      {welcomeOfferValidation.message || "Welcome to Surya Food Hub! Enjoy FREE DELIVERY on your first eligible order."}
+                    </Text>
+                    <Text style={styles.inlineLink}>Automatically applied · save {money(welcomeOfferValidation.discountAmount)}</Text>
+                  </>
+                ) : welcomeOfferValidation?.signature === checkoutWelcomeSignature ? (
+                  <Text style={styles.choiceDetail}>{welcomeOfferValidation.reason || "No first-order offer currently applies to this checkout."}</Text>
+                ) : (
+                  <Text style={styles.choiceDetail}>Choose a delivery address and add available items to check your offer.</Text>
+                )}
+              </View>
               <View style={styles.couponPanel}>
                 <Text style={styles.cardTitle}>Offer code</Text>
                 <Field
@@ -2531,6 +2675,7 @@ function AppContent() {
             {discount > 0 ? <SummaryLine label={appliedCampaignDiscount ? `Offer${campaignValidation?.code ? ` (${campaignValidation.code})` : ""}` : `Discount (${config?.fees.discountPercent}%)`} value={`−${money(discount)}`} /> : null}
             <SummaryLine label={`Tax${config?.fees.taxRate ? ` (${config.fees.taxRate}%)` : ""}`} value={money(tax)} />
             {fulfillment === "delivery" ? <SummaryLine label="Delivery" value={money(deliveryFee)} /> : null}
+            {welcomeDeliveryDiscount > 0 ? <SummaryLine label="First delivery welcome offer" value={`−${money(welcomeDeliveryDiscount)}`} /> : null}
             <View style={[styles.summaryRow, styles.summaryTotal]}><Text style={styles.totalLabel}>Total</Text><Text style={styles.totalValue}>{money(total)}</Text></View>
             <Button label={busy ? "Please wait…" : user ? "Place order" : "Sign in to checkout"} onPress={user ? placeOrder : openCheckout} disabled={busy || !config?.orderingEnabled} />
             {!user ? <Button label="Create account" kind="secondary" onPress={() => { setReturnToCheckout(true); setAuthMode("register"); setScreen("account"); }} disabled={busy} /> : null}
@@ -2984,6 +3129,8 @@ function AppContent() {
               {order.subtotal !== undefined ? <SummaryLine label="Item total" value={money(order.subtotal)} /> : null}
               {order.taxAmount !== undefined ? <SummaryLine label="Taxes & Packaging" value={money(order.taxAmount)} /> : null}
               {Number(order.deliveryCharge || 0) > 0 ? <SummaryLine label="Pickup / Delivery Handling" value={money(order.deliveryCharge)} /> : null}
+              {Number(order.deliveryDiscountAmount || 0) > 0 ? <SummaryLine label={order.welcomeOffer?.name || "Welcome offer"} value={`−${money(order.deliveryDiscountAmount)}`} /> : null}
+              {order.welcomeOffer ? <Text style={styles.choiceDetail}>{order.welcomeOffer.name} applied to this order.</Text> : null}
               {Number(order.discountAmount || 0) > 0 ? <SummaryLine label="Discount" value={`−${money(order.discountAmount)}`} /> : null}
               <View style={[styles.summaryRow, styles.summaryTotal]}><Text style={styles.totalLabel}>Grand Total</Text><Text style={styles.totalValue}>{money(orderTotal(order))}</Text></View>
             </View>

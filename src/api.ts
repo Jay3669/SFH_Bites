@@ -135,7 +135,7 @@ export interface PromotionalCampaign {
   id: string;
   name: string;
   description: string;
-  code: string;
+  code: string | null;
   campaign_type: "weekly" | "monthly" | "preorder" | "customer" | "festival" | "birthday";
   status: "draft" | "scheduled" | "active" | "paused" | "inactive";
   starts_at: string;
@@ -412,7 +412,6 @@ export const api = {
     deliveryInstructions?: string;
     scheduledAt?: string | null;
     campaignCode?: string;
-    welcomeCampaignId?: string;
     welcomeCampaignId?: string;
     items: { menuItemId: MenuItem["id"]; quantity: number }[];
     idempotencyKey: string;
