@@ -64,15 +64,23 @@ export interface CustomerUser {
 export interface Address {
   id: number | string;
   label: string;
+  address_type?: "home" | "work" | "other";
   recipient_name: string;
   phone_number: string;
   address_line_1: string;
   address_line_2?: string | null;
+  building_name?: string | null;
+  landmark?: string | null;
+  area?: string | null;
+  district?: string | null;
   city: string;
   state: string;
+  country?: string;
   postal_code: string;
   latitude: number;
   longitude: number;
+  location_accuracy?: number | null;
+  location_timestamp?: string | null;
   is_default: boolean;
   [key: string]: unknown;
 }
@@ -391,17 +399,35 @@ export const api = {
     request<CustomerUser>("/api/customer/profile", json("PUT", body)),
   addresses: () => request<{ addresses: Address[] }>("/api/customer/addresses"),
   cart: () => request<{ items: { menuItemId: string; quantity: number }[] }>("/api/customer/cart"),
-  updateCart: (items: { menuItemId: MenuItem["id"]; quantity: number }[]) =>
+  updateCart: (
+    items: { menuItemId: MenuItem["id"]; quantity: number }[],
+    options?: { fulfillmentType?: "pickup" | "delivery"; addressId?: Address["id"] },
+  ) =>
     request<{ items: { menuItemId: string | number; quantity: number }[] }>(
       "/api/customer/cart",
-      json("PUT", { items }),
+      json("PUT", { items, ...options }),
     ),
   createAddress: (body: Omit<Address, "id">) =>
     request<Address>("/api/customer/addresses", json("POST", body)),
   updateAddress: (id: Address["id"], body: Omit<Address, "id">) =>
     request<Address>(`/api/customer/addresses/${encodeURIComponent(id)}`, json("PUT", body)),
+  setDefaultAddress: (id: Address["id"]) =>
+    request<{ id: string }>(`/api/customer/addresses/${encodeURIComponent(id)}/default`, json("PATCH", {})),
   deleteAddress: (id: Address["id"]) =>
     request<unknown>(`/api/customer/addresses/${encodeURIComponent(id)}`, json("DELETE")),
+  detectLocation: (body: { latitude: number; longitude: number; accuracy?: number; timestamp?: string }) =>
+    request<{ guestSessionId: string; coordinates: Record<string, unknown>; address: Record<string, unknown> | null }>(
+      "/api/customer/location/detect",
+      json("POST", body),
+    ),
+  deliveryAvailability: (latitude: number, longitude: number) =>
+    request<{ available: boolean; branch: Record<string, unknown> | null }>(
+      `/api/customer/delivery/availability?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`,
+    ),
+  searchAddress: (query: string) =>
+    request<{ results: Array<{ label: string; latitude: number; longitude: number }> }>(
+      `/api/customer/location/search?q=${encodeURIComponent(query)}`,
+    ),
   orders: () => request<{ orders: CustomerOrder[] }>("/api/customer/orders"),
   order: (id: CustomerOrder["id"]) =>
     request<{ order: CustomerOrder }>(`/api/customer/orders/${encodeURIComponent(id)}`),

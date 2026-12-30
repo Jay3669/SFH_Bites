@@ -43,6 +43,7 @@ import {
   setApiRefreshToken,
   setApiToken,
 } from "./src/api";
+import LoadingAnimation from "./src/LoadingAnimation";
 import { clearCart, clearRefreshToken, clearToken, clearWishlist, readCart, readRefreshToken, readToken, readWishlist, saveCart, saveRefreshToken, saveToken, saveWishlist } from "./src/storage";
 
 type Screen = "home" | "cart" | "account" | "orders" | "order" | "item" | "notifications" | "orderConfirmed" | "wishlist" | "offers";
@@ -543,15 +544,23 @@ function AppContent() {
   const [profileForm, setProfileForm] = useState({ first_name: "", last_name: "", email: "", phone_number: "", birth_date: "" });
   const [addressForm, setAddressForm] = useState({
     label: "",
+    address_type: "home" as "home" | "work" | "other",
     recipient_name: "",
     address_line_1: "",
     address_line_2: "",
+    building_name: "",
+    landmark: "",
+    area: "",
+    district: "",
     city: "",
     state: "",
+    country: "India",
     postal_code: "",
     phone_number: "",
     latitude: "",
     longitude: "",
+    location_accuracy: "",
+    location_timestamp: "",
     is_default: false,
   });
   const [editingAddress, setEditingAddress] = useState<Address | null>(null);
@@ -907,7 +916,17 @@ function AppContent() {
         if (revision !== cartRevision.current) return;
         try {
           await saveCart(snapshot, userId);
-          if (userId) await api.updateCart(cartRequestItems(snapshot));
+          if (userId) {
+            const fulfillmentEnabled = fulfillment === "pickup"
+              ? config?.pickupEnabled
+              : config?.deliveryEnabled;
+            await api.updateCart(cartRequestItems(snapshot), fulfillmentEnabled ? {
+              fulfillmentType: fulfillment,
+              ...(fulfillment === "delivery" && checkoutAddress
+                ? { addressId: checkoutAddress }
+                : {}),
+            } : undefined);
+          }
         } catch (cartError) {
           if (active && revision === cartRevision.current) setError(errorText(cartError));
         }
@@ -917,7 +936,15 @@ function AppContent() {
       active = false;
       clearTimeout(timer);
     };
-  }, [cart, cartReady, user?.id]);
+  }, [
+    cart,
+    cartReady,
+    checkoutAddress,
+    config?.deliveryEnabled,
+    config?.pickupEnabled,
+    fulfillment,
+    user?.id,
+  ]);
 
   useEffect(() => {
     if (!user) return;
@@ -1269,15 +1296,23 @@ function AppContent() {
   const clearAddressForm = () => {
     setAddressForm({
       label: "",
+      address_type: "home",
       recipient_name: [user?.first_name, user?.last_name].filter(Boolean).join(" "),
       address_line_1: "",
       address_line_2: "",
+      building_name: "",
+      landmark: "",
+      area: "",
+      district: "",
       city: "",
       state: "",
+      country: "India",
       postal_code: "",
       phone_number: String(user?.phone_number || ""),
       latitude: "",
       longitude: "",
+      location_accuracy: "",
+      location_timestamp: "",
       is_default: addresses.length === 0,
     });
     setEditingAddress(null);
@@ -1313,15 +1348,23 @@ function AppContent() {
       }
       const body: Omit<Address, "id"> = {
         label: addressForm.label.trim(),
+        address_type: addressForm.address_type,
         recipient_name: addressForm.recipient_name.trim(),
         phone_number: addressForm.phone_number.trim(),
         address_line_1: addressForm.address_line_1.trim(),
         address_line_2: addressForm.address_line_2.trim() || null,
+        building_name: addressForm.building_name.trim() || null,
+        landmark: addressForm.landmark.trim() || null,
+        area: addressForm.area.trim() || null,
+        district: addressForm.district.trim() || null,
         city: addressForm.city.trim(),
         state: addressForm.state.trim(),
+        country: addressForm.country.trim() || "India",
         postal_code: addressForm.postal_code.trim(),
         latitude,
         longitude,
+        location_accuracy: addressForm.location_accuracy ? Number(addressForm.location_accuracy) : null,
+        location_timestamp: addressForm.location_timestamp || null,
         is_default: addressForm.is_default,
       };
       if (editingAddress) await api.updateAddress(editingAddress.id, body);
@@ -1336,15 +1379,23 @@ function AppContent() {
     setEditingAddress(address);
     setAddressForm({
       label: String(address.label || ""),
+      address_type: (address.address_type === "work" || address.address_type === "other") ? address.address_type : "home",
       recipient_name: String(address.recipient_name || ""),
       address_line_1: String(address.address_line_1 || ""),
       address_line_2: String(address.address_line_2 || ""),
+      building_name: String(address.building_name || ""),
+      landmark: String(address.landmark || ""),
+      area: String(address.area || ""),
+      district: String(address.district || ""),
       city: String(address.city || ""),
       state: String(address.state || ""),
+      country: String(address.country || "India"),
       postal_code: String(address.postal_code || ""),
       phone_number: String(address.phone_number || ""),
       latitude: String(address.latitude ?? ""),
       longitude: String(address.longitude ?? ""),
+      location_accuracy: String(address.location_accuracy ?? ""),
+      location_timestamp: String(address.location_timestamp ?? ""),
       is_default: address.is_default,
     });
     setShowAddressForm(true);
@@ -1359,24 +1410,63 @@ function AppContent() {
 
   const markDefaultAddress = (address: Address) =>
     run(async () => {
-      await api.updateAddress(address.id, { ...address, is_default: true });
+      await api.setDefaultAddress(address.id);
       await loadAddresses();
       setNotice(`${address.label} is now your default address.`);
     });
 
   const captureAddressLocation = () =>
     run(async () => {
-      const permission = await Location.requestForegroundPermissionsAsync();
-      if (permission.status !== "granted") {
-        throw new Error("Allow location access or enter the address coordinates manually.");
+      let latitude: number;
+      let longitude: number;
+      let accuracy: number | undefined;
+      let timestamp: string | undefined;
+      if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.geolocation) {
+        const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true,
+            timeout: 15000,
+            maximumAge: 60000,
+          });
+        });
+        latitude = position.coords.latitude;
+        longitude = position.coords.longitude;
+        accuracy = position.coords.accuracy;
+        timestamp = new Date(position.timestamp).toISOString();
+      } else {
+        const permission = await Location.requestForegroundPermissionsAsync();
+        if (permission.status !== "granted") {
+          throw new Error("Allow location access or enter the address manually.");
+        }
+        const location = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced,
+          timeInterval: 1000,
+          mayShowUserSettingsDialog: true,
+        });
+        latitude = location.coords.latitude;
+        longitude = location.coords.longitude;
+        accuracy = location.coords.accuracy ?? undefined;
+        timestamp = location.timestamp ? new Date(location.timestamp).toISOString() : undefined;
       }
-      const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const detected = await api.detectLocation({ latitude, longitude, accuracy, timestamp });
+      const detectedAddress = detected.address || {};
       setAddressForm((current) => ({
         ...current,
-        latitude: String(location.coords.latitude),
-        longitude: String(location.coords.longitude),
+        building_name: String(detectedAddress.buildingName || current.building_name),
+        landmark: String(detectedAddress.landmark || current.landmark),
+        area: String(detectedAddress.area || current.area),
+        district: String(detectedAddress.district || current.district),
+        city: String(detectedAddress.city || current.city),
+        state: String(detectedAddress.state || current.state),
+        country: String(detectedAddress.country || current.country),
+        postal_code: String(detectedAddress.pincode || current.postal_code),
+        address_line_1: String(detectedAddress.street || detectedAddress.formattedAddress || current.address_line_1),
+        latitude: String(latitude),
+        longitude: String(longitude),
+        location_accuracy: accuracy == null ? "" : String(accuracy),
+        location_timestamp: timestamp || new Date().toISOString(),
       }));
-      setNotice("Current coordinates added. Check the address details before saving.");
+      setNotice("Current location detected. Review the address before saving.");
     });
 
   const placeOrder = () =>
@@ -3218,7 +3308,7 @@ function AppContent() {
   };
 
   if (!tokenReady && loading) {
-    return <SafeAreaView style={styles.safe}><StatusBar style="dark" /><View style={styles.fullLoading}><Image source={LOCAL_LOGO} style={styles.loadingLogo} resizeMode="contain" /><ActivityIndicator color={COLORS.green} /><Text style={styles.stateText}>Welcome to Surya Food Hub…</Text></View></SafeAreaView>;
+    return <SafeAreaView style={styles.safe}><StatusBar style="dark" /><View style={styles.fullLoading}><LoadingAnimation /><Text style={styles.stateText}>Welcome to Surya Food Hub…</Text></View></SafeAreaView>;
   }
 
   return (
@@ -3736,5 +3826,4 @@ const styles = StyleSheet.create({
   alertSuccessText: { color: COLORS.green },
   alertClose: { paddingHorizontal: 5 },
   fullLoading: { flex: 1, alignItems: "center", justifyContent: "center", gap: 13 },
-  loadingLogo: { width: 100, height: 100, marginBottom: 4 },
 });
